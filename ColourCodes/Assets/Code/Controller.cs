@@ -1,34 +1,32 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
+using System.Threading;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
-using System.Threading;
-using System;
-using UnityEngine.TextCore.Text;
-using System.IO;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace Evernorth.ColourCodes
 {
     public class Controller : MonoBehaviour
     {
-        //Classes
+        // Classes
         public Encrypt encrypt;
         public Decrypt decrypt;
         public IOServer ioServer;
         public Texture texture;
-
         public Tokenize tokenize;
 
-        Vector3Int[] eV3Data;
-        string eStringData;
-
-        //Rendering
+        // Rendering
         public Image imagePixelCode;
         public Image imageColorStream;
         public Color32 currentColor;
 
-        //Helpers
+        // Helpers
         public bool isEncrypting;
         public bool isEncrypted;
         public bool isDecrypted;
@@ -37,12 +35,12 @@ namespace Evernorth.ColourCodes
         public bool endOfStream;
         public bool sentData;
         public bool isDecrypting;
-
         public bool compareMatch;
-
         public float ticker;
 
-        //UI
+        // UI
+        public TMP_InputField inputEncryptPassphrase;
+        public TMP_InputField inputDecryptPassphrase;
         public TMP_Text textShiftSeed;
         public TMP_InputField textInput;
         public TMP_InputField textOutput;
@@ -53,6 +51,8 @@ namespace Evernorth.ColourCodes
         public Button btn_send;
         public Button btn_decrypt;
         public Button btn_strCompare;
+        public Button btn_uploadPng;
+        public Button btn_savePng;
 
         public Toggle tgl_isString;
         public Toggle tgl_isVector3;
@@ -60,6 +60,9 @@ namespace Evernorth.ColourCodes
         public Toggle tgl_isTexturing;
 
         bool runOnce = false;
+        private string _activePassphrase = null;
+        private volatile bool _seedTextDirty = false;
+        private Texture2D _uploadedTexture = null;
 
         public float decryptValue;
         public Slider slider_DecryptPercentage;
@@ -78,29 +81,34 @@ namespace Evernorth.ColourCodes
         public bool isTexturing = true;
         public bool isRendering = false;
 
-
-        // Start is called before the first frame update
         void Start()
         {
             SetToggles();
-
             LoadResource();
 
-            Thread t0 = Thread.CurrentThread;
-            // Instantiate new Encrypt and generate KeyValuePairs
-            encrypt = new Encrypt();
+            string initialPassphrase = inputEncryptPassphrase != null ? inputEncryptPassphrase.text : null;
+            InitializeCryptoSession(initialPassphrase);
+        }
 
-            // Swap pairs
+        /// <summary>
+        /// Initializes (or rebuilds) Encrypt, IOServer, and Decrypt using either a passphrase
+        /// (deterministic PBKDF2 + AES-CTR mode) or hardware entropy when passphrase is empty.
+        /// </summary>
+        public void InitializeCryptoSession(string passphrase)
+        {
+            _activePassphrase = passphrase;
+
+            encrypt = new Encrypt(passphrase);
             Dictionary<Vector3Int, char> colorToCharKey = SwapKeyPair1();
 
-            // Instantiate new ioServer with image reference BEFORE passing it into Decrypt
             ioServer = new IOServer(imageColorStream);
+            ioServer.iSeed = encrypt.iSeed;
 
-            // Instantiate new Decrypt with IOServer reference, swapped KeyValuePairs and shuffled key
             decrypt = new Decrypt(ioServer, colorToCharKey, encrypt.charactersS);
             decrypt.iSeed = encrypt.iSeed;
 
-            textShiftSeed.text = encrypt.iSeedTxt;
+            // Defer TMP_Text assignment to Update() so InitializeCryptoSession is 100% thread-safe
+            _seedTextDirty = true;
         }
 
         Dictionary<Vector3Int, char> SwapKeyPair1()
@@ -118,72 +126,127 @@ namespace Evernorth.ColourCodes
         public void LoadResource()
         {
             string path = @"Assets/Resources/cantrbry_plus/alice29.txt";
+            if (!File.Exists(path))
+                return;
 
-            //Read the text from directly from the txt file
-
-            StreamReader reader = new StreamReader(path, System.Text.Encoding.UTF8);
-
-            Debug.Log($"FileLength: {reader.BaseStream.Length}");
-
-            textInput.text = reader.ReadToEnd(); //"Ohai, superfrens.";//
-
-            reader.Close();
+            using (StreamReader reader = new StreamReader(path, System.Text.Encoding.UTF8))
+            {
+                Debug.Log($"FileLength: {reader.BaseStream.Length}");
+                textInput.text = reader.ReadToEnd();
+            }
         }
 
         public void WriteToFile()
         {
-            try
-            {
-                string outputDir = System.IO.Path.Combine(Application.persistentDataPath, "Output");
-                System.IO.Directory.CreateDirectory(outputDir);
+            string dir = Path.Combine(Application.persistentDataPath, "TextOutput");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "eStringOut.txt");
 
-                bool wroteAnything = false;
-
-                // 1. Write the encrypted glyph string if present (String mode)
-                string encryptedText = !string.IsNullOrEmpty(ioServer?.sDataStream)
-                    ? ioServer.sDataStream
-                    : encrypt?.eStringData;
-
-                if (!string.IsNullOrEmpty(encryptedText))
-                {
-                    string textPath = System.IO.Path.Combine(outputDir, "eStringOut.txt");
-                    System.IO.File.WriteAllText(textPath, encryptedText, System.Text.Encoding.UTF8);
-                    wroteAnything = true;
-                }
-
-                // 2. Grab the Texture2D directly from imagePixelCode's "_BaseMap" material slot (Vector3 Texture mode)
-                Texture2D targetTexture = null;
-                if (imagePixelCode != null && imagePixelCode.material != null)
-                {
-                    targetTexture = imagePixelCode.material.GetTexture("_BaseMap") as Texture2D;
-                }
-
-                if (targetTexture != null)
-                {
-                    byte[] pngBytes = targetTexture.EncodeToPNG();
-                    if (pngBytes != null && pngBytes.Length > 0)
-                    {
-                        string pngPath = System.IO.Path.Combine(outputDir, "encrypted.png");
-                        System.IO.File.WriteAllBytes(pngPath, pngBytes);
-                        wroteAnything = true;
-                    }
-                }
-
-                if (wroteAnything)
-                {
-                    Debug.Log($"[Evernorth] Successfully exported files to: {outputDir}");
-                    Application.OpenURL("file://" + outputDir);
-                }
-                else
-                {
-                    Debug.LogWarning("[Evernorth] Nothing to write yet—encrypt text and hit Send first.");
-                }
-            }
-            catch (System.Exception ex)
-            {
-                Debug.LogError($"[Evernorth] Failed to write output files: {ex.Message}");
-            }
+            File.WriteAllText(path, encrypt.eStringData, System.Text.Encoding.UTF8);
+            Debug.Log($"Saved encrypted string to: {path}");
         }
+
+        #region PNG Upload & Export
+
+        /// <summary>
+        /// Wire this method to your UI "Upload PNG" Button OnClick() event.
+        /// Loads the PNG into the preview and enables the Decrypt button without auto-decrypting.
+        /// </summary>
+        public void OnUploadPngButtonClicked()
+        {
+            string filePath = OpenPngFileDialog();
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
+                return;
+
+            LoadPng(filePath);
+        }
+
+        /// <summary>
+        /// Optional: Wire this to a "Save PNG" button to export the active encrypted texture cleanly.
+        /// </summary>
+        public void OnSavePngButtonClicked()
+        {
+            if (texture == null || texture.texture == null)
+            {
+                Debug.LogWarning("No encrypted Texture2D generated yet.");
+                return;
+            }
+
+            string savePath = SavePngFileDialog();
+            if (string.IsNullOrEmpty(savePath))
+                return;
+
+            texture.Save_Texture2D(texture.texture, savePath);
+            Debug.Log($"Saved lossless encrypted PNG to: {savePath}");
+        }
+
+        private string OpenPngFileDialog()
+        {
+#if UNITY_EDITOR
+            return EditorUtility.OpenFilePanel("Select Encrypted PNG", "", "png");
+#else
+            // For standalone Windows/macOS builds, plug in StandaloneFileBrowser (SFB) here if installed:
+            // var paths = SFB.StandaloneFileBrowser.OpenFilePanel("Select Encrypted PNG", "", "png", false);
+            // return paths.Length > 0 ? paths[0] : string.Empty;
+            string fallback = Path.Combine(Application.persistentDataPath, "out.png");
+            Debug.LogWarning($"No runtime file dialog linked; reading fallback path: {fallback}");
+            return fallback;
+#endif
+        }
+
+        private string SavePngFileDialog()
+        {
+#if UNITY_EDITOR
+            return EditorUtility.SaveFilePanel("Save Encrypted PNG", "", "encrypted_payload", "png");
+#else
+            return Path.Combine(Application.persistentDataPath, "out.png");
+#endif
+        }
+
+        /// <summary>
+        /// Loads a lossless PNG from disk without sRGB gamma distortion, displays it in the UI preview,
+        /// and readies the Decrypt button so the user can enter their passphrase before decrypting.
+        /// </summary>
+        public void LoadPng(string filePath)
+        {
+            byte[] pngBytes = File.ReadAllBytes(filePath);
+
+            // CRITICAL: linear = true and mipChain = false prevent Unity from modifying exact RGB bytes
+            Texture2D loadedTex = new Texture2D(2, 2, TextureFormat.RGBA32, mipChain: false, linear: true);
+            loadedTex.filterMode = FilterMode.Point;
+
+            if (!loadedTex.LoadImage(pngBytes, markNonReadable: false))
+            {
+                Debug.LogError("Failed to decode PNG bytes into Texture2D.");
+                return;
+            }
+
+            _uploadedTexture = loadedTex;
+
+            // Display uploaded texture in UI preview
+            if (imagePixelCode != null)
+            {
+                imagePixelCode.rectTransform.sizeDelta = new Vector2(loadedTex.width, loadedTex.height);
+                imagePixelCode.material.SetTexture("_BaseMap", loadedTex);
+                imagePixelCode.color = Color.white;
+            }
+
+            // Configure state for texture decryption and wait for user to click Decrypt
+            isString = false;
+            isVector3 = true;
+            isTexturing = true;
+            isRendering = false;
+            decrypt.isString = false;
+            decrypt.isDecrypted = false;
+            ioServer.endOfStream = true;
+
+            if (btn_decrypt != null)
+                btn_decrypt.interactable = true;
+
+            Debug.Log($"Loaded PNG ({loadedTex.width}x{loadedTex.height}). Enter passphrase and click Decrypt.");
+        }
+
+        #endregion
 
         #region Tokenizer
 
@@ -250,9 +313,9 @@ namespace Evernorth.ColourCodes
             if (isString)
             {
                 textFileLength.text =
-                $"NoE File Length: {encrypt.stringData.Length.ToString("#,#")}\n" +
-                $"E String Length: {encrypt.eStringData.Length.ToString("#,#")}\n" +
-                $"Unique Values:    {encrypt.uniqueValueCount.ToString("#,#")}";
+                    $"NoE File Length: {encrypt.stringData.Length.ToString("#,#")}\n" +
+                    $"E String Length: {encrypt.eStringData.Length.ToString("#,#")}\n" +
+                    $"Unique Values:    {encrypt.uniqueValueCount.ToString("#,#")}";
             }
             else
             {
@@ -264,18 +327,24 @@ namespace Evernorth.ColourCodes
 
         public void EncryptData()
         {
-            if (isString)
-                encrypt.isString = true;
-
-            if (!isString)
-                encrypt.isString = false;
+            string encryptPass = inputEncryptPassphrase != null ? inputEncryptPassphrase.text : null;
 
             if (!hasData && !endOfStream)
             {
-                encrypt.stringData = textInput.text;
+                string rawInput = textInput.text;
+                bool stringMode = isString;
 
-                // Start a new thread to run encryption on
-                Thread t1 = new Thread(encrypt.EncryptStart);
+                Thread t1 = new Thread(() =>
+                {
+                    if (encryptPass != _activePassphrase)
+                    {
+                        InitializeCryptoSession(encryptPass);
+                    }
+                    encrypt.isString = stringMode;
+                    encrypt.stringData = rawInput;
+                    encrypt.EncryptStart();
+                });
+                t1.IsBackground = true;
                 t1.Start();
 
                 encryptProgressBar = EncryptProgressBar();
@@ -286,8 +355,6 @@ namespace Evernorth.ColourCodes
         public void SendData()
         {
             ioServer.iSeed = encrypt.iSeed;
-
-            //TEST FOR STRIPPED & PADDED FILE
             textOutput.text = encrypt.eStringData;
 
             if (!isString && !hasData && !endOfStream)
@@ -299,7 +366,6 @@ namespace Evernorth.ColourCodes
                     sentData = true;
 
                     Texture2D newTexture = texture.CreateTexture();
-
                     imagePixelCode.material.SetTexture("_BaseMap", newTexture);
                     imagePixelCode.color = Color.white;
                 }
@@ -313,32 +379,68 @@ namespace Evernorth.ColourCodes
             if (isString && !hasData && !endOfStream)
             {
                 ioServer.ReceiveSData(encrypt.eStringData);
-
                 sentData = true;
-                //textOutput.text = encrypt.eStringData;
             }
         }
 
         public void DecryptData()
         {
-            decrypt.iSeed = ioServer.iSeed;
+            string decryptPass = inputDecryptPassphrase != null ? inputDecryptPassphrase.text : null;
+            bool stringMode = isString;
 
-            if (!isString)
+            // Reset decryption flags synchronously on Main Thread before spawning worker thread
+            decrypt.isDecrypted = false;
+            decrypt.isDecrypting = true;
+            if (btn_decrypt != null)
+                btn_decrypt.interactable = false;
+
+            // Read Texture2D or IOServer buffers on Main Thread before starting background worker
+            Vector3Int[] pixelVectors = null;
+            Vector3Int[] streamClone = null;
+            string sStream = null;
+
+            if (!stringMode)
             {
-                decrypt.isString = false;
-                // Pass a clone so Decrypt.Shift() mutating in-place doesn't corrupt encrypt.eV3Data or texture data
-                decrypt.ReceiveData((Vector3Int[])ioServer.dataStream.Clone());
+                Texture2D sourceTex = _uploadedTexture != null
+                    ? _uploadedTexture
+                    : (texture != null ? texture.texture : null);
+
+                if (isTexturing && sourceTex != null)
+                    pixelVectors = decrypt.GetPixel(sourceTex);
+                else if (ioServer.dataStream != null)
+                    streamClone = (Vector3Int[])ioServer.dataStream.Clone();
+            }
+            else
+            {
+                sStream = ioServer.sDataStream;
             }
 
-            if (isString)
+            Thread t2 = new Thread(() =>
             {
-                decrypt.isString = true;
-                decrypt.ReceiveSData(ioServer.sDataStream);
-            }
+                if (decryptPass != _activePassphrase)
+                {
+                    _activePassphrase = decryptPass;
+                    decrypt.InitializeWithPassphrase(decryptPass);
+                }
 
-            // Start a new thread to run decryption on
-            Thread t2 = new Thread(decrypt.DecryptStart);
+                if (!stringMode)
+                {
+                    decrypt.isString = false;
+                    decrypt.ReceiveData(pixelVectors ?? streamClone);
+                }
+                else
+                {
+                    decrypt.isString = true;
+                    decrypt.ReceiveSData(sStream);
+                }
+
+                decrypt.DecryptStart();
+            });
+            t2.IsBackground = true;
             t2.Start();
+
+            if (decryptProgressBar != null)
+                StopCoroutine(decryptProgressBar);
 
             decryptProgressBar = DecryptProgressBar();
             StartCoroutine(decryptProgressBar);
@@ -356,7 +458,7 @@ namespace Evernorth.ColourCodes
                 textValidate.text = "Match";
                 textValidate.color = Color.green;
             }
-            else if (!compareMatch)
+            else
             {
                 textValidate.text = "Mismatch";
                 textValidate.color = Color.red;
@@ -378,10 +480,15 @@ namespace Evernorth.ColourCodes
         }
 
         #region Update
-        // Update is called once per frame
         void Update()
         {
             UpdateBools();
+
+            if (_seedTextDirty && textShiftSeed != null && encrypt != null)
+            {
+                _seedTextDirty = false;
+                textShiftSeed.text = encrypt.iSeedTxt;
+            }
 
             if (bCasting && !endOfStream)
             {
@@ -402,8 +509,9 @@ namespace Evernorth.ColourCodes
                 btn_decrypt.interactable = false;
                 btn_strCompare.interactable = true;
 
-                UpdateDecryptSlider(100f); //<--- for when it decrypts too fast to update the progress bar.
-                StopCoroutine(decryptProgressBar);
+                UpdateDecryptSlider(100f);
+                if (decryptProgressBar != null)
+                    StopCoroutine(decryptProgressBar);
                 textOutput.text = decrypt.outputText;
             }
 
@@ -411,8 +519,9 @@ namespace Evernorth.ColourCodes
             {
                 btn_encrypt.interactable = false;
 
-                UpdateEncryptSlider(100f); //<--- for when it encrypts too fast to update the progress bar.
-                StopCoroutine(encryptProgressBar);
+                UpdateEncryptSlider(100f);
+                if (encryptProgressBar != null)
+                    StopCoroutine(encryptProgressBar);
             }
 
             if (isRendering && sentData && !endOfStream)
@@ -424,7 +533,6 @@ namespace Evernorth.ColourCodes
             {
                 btn_send.interactable = false;
                 btn_decrypt.interactable = true;
-
                 ioServer.endOfStream = true;
             }
 
@@ -439,43 +547,47 @@ namespace Evernorth.ColourCodes
                     UpdateFileDataUI();
                 }
             }
-
         }
         #endregion
 
         #region ProgressBar
-
-
         IEnumerator EncryptProgressBar()
         {
             if (isEncrypted)
-                UpdateEncryptSlider(100f);
-            else
             {
-                float slideValue = 0.0f;
-                float endValue = encrypt.dataLengthTotal;
-
-                while (encryptValue <= endValue)
-                {
-                    encryptValue = encrypt.dataPos1 + encrypt.dataPos2;
-
-                    if (encryptValue != 0)
-                    {
-                        slideValue = encryptValue / endValue * 100;
-                    }
-
-                    yield return new WaitForEndOfFrame();
-
-                    UpdateEncryptSlider(slideValue);
-                }
+                UpdateEncryptSlider(100f);
+                yield break;
             }
+
+            float slideValue = 0.0f;
+
+            while (!isEncrypted)
+            {
+                float endValue = encrypt != null ? encrypt.dataLengthTotal : 0f;
+                encryptValue = encrypt != null ? (encrypt.dataPos1 + encrypt.dataPos2) : 0f;
+
+                if (endValue > 0f && encryptValue > 0f)
+                {
+                    slideValue = Mathf.Clamp((encryptValue / endValue) * 100f, 0f, 99f);
+                }
+                else
+                {
+                    // Subtle ramp up to 10% while PBKDF2 key derivation initializes on background thread
+                    slideValue = Mathf.MoveTowards(slideValue, 10f, Time.deltaTime * 15f);
+                }
+
+                UpdateEncryptSlider(slideValue);
+                yield return null;
+            }
+
+            UpdateEncryptSlider(100f);
         }
 
         void UpdateEncryptSlider(float slideValue)
         {
             slider_EncryptPercentage.value = slideValue;
             encryptPercentage_txt.text = $"{Mathf.Round(slider_EncryptPercentage.value)}%";
-            if (Mathf.Round(slider_EncryptPercentage.value) == 100)
+            if (Mathf.Round(slider_EncryptPercentage.value) >= 100f)
             {
                 sliderEncryptFillImage.color = Color.green;
             }
@@ -484,38 +596,44 @@ namespace Evernorth.ColourCodes
         IEnumerator DecryptProgressBar()
         {
             if (isDecrypted)
-                UpdateDecryptSlider(100f);
-            else
             {
-                float slideValue = 0.0f;
-                float endValue = decrypt.dataLengthTotal;
-
-                while (decryptValue <= endValue)
-                {
-                    decryptValue = decrypt.dataPos1 + decrypt.dataPos2;
-
-                    if (decryptValue != 0)
-                    {
-                        slideValue = decryptValue / endValue * 100;
-                    }
-
-                    yield return new WaitForEndOfFrame();
-
-                    UpdateDecryptSlider(slideValue);
-                }
+                UpdateDecryptSlider(100f);
+                yield break;
             }
+
+            float slideValue = 0.0f;
+
+            while (!isDecrypted)
+            {
+                float endValue = decrypt != null ? decrypt.dataLengthTotal : 0f;
+                decryptValue = decrypt != null ? (decrypt.dataPos1 + decrypt.dataPos2) : 0f;
+
+                if (endValue > 0f && decryptValue > 0f)
+                {
+                    slideValue = Mathf.Clamp((decryptValue / endValue) * 100f, 0f, 99f);
+                }
+                else
+                {
+                    // Subtle ramp up to 10% while PBKDF2 key derivation initializes on background thread
+                    slideValue = Mathf.MoveTowards(slideValue, 10f, Time.deltaTime * 15f);
+                }
+
+                UpdateDecryptSlider(slideValue);
+                yield return null;
+            }
+
+            UpdateDecryptSlider(100f);
         }
 
         void UpdateDecryptSlider(float slideValue)
         {
             slider_DecryptPercentage.value = slideValue;
             decryptPercentage_txt.text = $"{Mathf.Round(slider_DecryptPercentage.value)}%";
-            if (Mathf.Round(slider_DecryptPercentage.value) == 100)
+            if (Mathf.Round(slider_DecryptPercentage.value) >= 100f)
             {
                 sliderDecryptFillImage.color = Color.green;
             }
         }
         #endregion
     }
-
 }
