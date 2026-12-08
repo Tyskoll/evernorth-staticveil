@@ -24,7 +24,7 @@ namespace Evernorth.ColourCodes
         string eStringData;
 
         //Rendering
-        public Image imagePixelCode; 
+        public Image imagePixelCode;
         public Image imageColorStream;
         public Color32 currentColor;
 
@@ -93,11 +93,12 @@ namespace Evernorth.ColourCodes
             // Swap pairs
             Dictionary<Vector3Int, char> colorToCharKey = SwapKeyPair1();
 
+            // Instantiate new ioServer with image reference BEFORE passing it into Decrypt
+            ioServer = new IOServer(imageColorStream);
+
             // Instantiate new Decrypt with IOServer reference, swapped KeyValuePairs and shuffled key
             decrypt = new Decrypt(ioServer, colorToCharKey, encrypt.charactersS);
-
-            // Instantiate new ioServer with image reference
-            ioServer = new IOServer(imageColorStream);
+            decrypt.iSeed = encrypt.iSeed;
 
             textShiftSeed.text = encrypt.iSeedTxt;
         }
@@ -106,7 +107,7 @@ namespace Evernorth.ColourCodes
         {
             Dictionary<Vector3Int, char> colorToCharKey = new Dictionary<Vector3Int, char>();
 
-            foreach(KeyValuePair<char, Vector3Int> pair in encrypt.CharToColorKey)
+            foreach (KeyValuePair<char, Vector3Int> pair in encrypt.CharToColorKey)
             {
                 colorToCharKey.Add(pair.Value, pair.Key);
             }
@@ -138,7 +139,7 @@ namespace Evernorth.ColourCodes
 
             using (StreamWriter writer = new StreamWriter(stream, System.Text.Encoding.UTF8))
             {
-                writer.Write(encrypt.eStringData); 
+                writer.Write(encrypt.eStringData);
                 writer.Close();
             }
 
@@ -233,7 +234,7 @@ namespace Evernorth.ColourCodes
             {
                 encrypt.stringData = textInput.text;
 
-                // Start a new thread to run decryption on
+                // Start a new thread to run encryption on
                 Thread t1 = new Thread(encrypt.EncryptStart);
                 t1.Start();
 
@@ -246,7 +247,7 @@ namespace Evernorth.ColourCodes
         {
             ioServer.iSeed = encrypt.iSeed;
 
-//TEST FOR STRIPPED & PADDED FILE
+            //TEST FOR STRIPPED & PADDED FILE
             textOutput.text = encrypt.eStringData;
 
             if (!isString && !hasData && !endOfStream)
@@ -272,7 +273,7 @@ namespace Evernorth.ColourCodes
             if (isString && !hasData && !endOfStream)
             {
                 ioServer.ReceiveSData(encrypt.eStringData);
-                
+
                 sentData = true;
                 //textOutput.text = encrypt.eStringData;
             }
@@ -285,7 +286,8 @@ namespace Evernorth.ColourCodes
             if (!isString)
             {
                 decrypt.isString = false;
-                decrypt.ReceiveData(ioServer.dataStream);
+                // Pass a clone so Decrypt.Shift() mutating in-place doesn't corrupt encrypt.eV3Data or texture data
+                decrypt.ReceiveData((Vector3Int[])ioServer.dataStream.Clone());
             }
 
             if (isString)
@@ -309,18 +311,18 @@ namespace Evernorth.ColourCodes
 
             compareMatch = string.Equals(i, o);
 
-            if(compareMatch)
+            if (compareMatch)
             {
                 textValidate.text = "Match";
                 textValidate.color = Color.green;
             }
-            else if(!compareMatch)
+            else if (!compareMatch)
             {
                 textValidate.text = "Mismatch";
                 textValidate.color = Color.red;
             }
         }
-#endregion
+        #endregion
 
         void UpdateBools()
         {
@@ -335,7 +337,7 @@ namespace Evernorth.ColourCodes
             isDecrypted = decrypt.isDecrypted;
         }
 
-#region Update
+        #region Update
         // Update is called once per frame
         void Update()
         {
@@ -348,14 +350,14 @@ namespace Evernorth.ColourCodes
                 btn_decrypt.interactable = false;
                 btn_strCompare.interactable = false;
             }
-            
-            if(endOfStream && !isDecrypted)
+
+            if (endOfStream && !isDecrypted)
             {
                 btn_send.interactable = false;
                 btn_decrypt.interactable = true;
             }
 
-            if(isDecrypted)
+            if (isDecrypted)
             {
                 btn_decrypt.interactable = false;
                 btn_strCompare.interactable = true;
@@ -377,7 +379,7 @@ namespace Evernorth.ColourCodes
             {
                 ioServer.Update();
             }
-            
+
             if (!isRendering && sentData && !endOfStream && hasData)
             {
                 btn_send.interactable = false;
@@ -468,12 +470,12 @@ namespace Evernorth.ColourCodes
         {
             slider_DecryptPercentage.value = slideValue;
             decryptPercentage_txt.text = $"{Mathf.Round(slider_DecryptPercentage.value)}%";
-            if(Mathf.Round(slider_DecryptPercentage.value) == 100)
+            if (Mathf.Round(slider_DecryptPercentage.value) == 100)
             {
                 sliderDecryptFillImage.color = Color.green;
             }
         }
-#endregion
+        #endregion
     }
 
 }

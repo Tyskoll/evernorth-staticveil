@@ -67,9 +67,8 @@ namespace Evernorth.ColourCodes
                 sColArray = StringToVector(eStringData);
 
                 ColorToString(sColArray);
-
             }
-            else if(!isString)
+            else if (!isString)
             {
                 dataLengthTotal = colArray.Length;
                 ColorToString(colArray);
@@ -78,8 +77,6 @@ namespace Evernorth.ColourCodes
 
         public Vector3Int[] StringToColor(string eSData)
         {
-            int eSL = eSData.Length;
-
             isDecrypting = true;
 
             Vector3Int[] cArray = new Vector3Int[eSData.Length];
@@ -110,16 +107,13 @@ namespace Evernorth.ColourCodes
             return colV;
         }
 
-
         public void ColorToString(Vector3Int[] cArray)
         {
             Vector3Int[] newCArray = Shift(cArray);
 
-            string s = "";
-
             isDecrypting = true;
 
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new StringBuilder(newCArray.Length);
 
             for (int i = 0; i < newCArray.Length; i++)
             {
@@ -159,24 +153,36 @@ namespace Evernorth.ColourCodes
 
         public Vector3Int[] Shift(Vector3Int[] cArray)
         {
-            //Debug.Log("Decrypt Shift started");
+            if (cArray == null || cArray.Length == 0)
+                return cArray;
+
             int seedPos = 0;
+
+            // Matching Initialization Vector (IV) derived from the start of the cryptographic seed
+            Vector3Int prev = new Vector3Int(iSeed[0], iSeed[1], iSeed[2]);
 
             for (int i = 0; i < cArray.Length; i++)
             {
-                if (seedPos >= 4095)
+                if (seedPos + 3 >= iSeed.Length)
                     seedPos = 0;
 
-                if (cArray[i].x != 0)
-                {
-                    cArray[i].x -= iSeed[seedPos];
-                    seedPos++;
-                    cArray[i].y += iSeed[seedPos];
-                    seedPos++;
-                    cArray[i].z -= iSeed[seedPos];
-                    seedPos++;
-                    seedPos++;
-                }
+                // Preserve encrypted pixel before un-XORing so it can chain to the next pixel
+                Vector3Int currentCipher = cArray[i];
+
+                // 1. Reverse Cipher Block Chaining (XOR diffusion)
+                int x = cArray[i].x ^ prev.x;
+                int y = cArray[i].y ^ prev.y;
+                int z = cArray[i].z ^ prev.z;
+
+                // 2. Reverse full 0-255 modulo keystream shift (+256 prevents negative modulo in C#)
+                x = (x - iSeed[seedPos] + 256) % 256;
+                y = (y + iSeed[seedPos + 1]) % 256;
+                z = (z - iSeed[seedPos + 2] + 256) % 256;
+
+                cArray[i] = new Vector3Int(x, y, z);
+                prev = currentCipher;
+
+                seedPos += 4;
             }
 
             return cArray;
@@ -192,15 +198,23 @@ namespace Evernorth.ColourCodes
             Debug.Log($"s L: {s.Length}\n" +
                 $"tempV3 L {tempV3.Length}");
 
+            // Build fast O(1) lookup table for charactersS instead of O(N) IndexOf + string parsing
+            Dictionary<char, int> charIndexMap = new Dictionary<char, int>(charactersS.Length);
+            for (int cIdx = 0; cIdx < charactersS.Length; cIdx++)
+            {
+                if (!charIndexMap.ContainsKey(charactersS[cIdx]))
+                    charIndexMap.Add(charactersS[cIdx], cIdx);
+            }
+
             int vPos = 0;
 
             for (int i = 0; i < s.Length; i += 3)
             {
-                int i1 = int.Parse(charactersS.IndexOf(s[i]).ToString("000"));
-                int i2 = int.Parse(charactersS.IndexOf(s[i+1]).ToString("000"));
-                int i3 = int.Parse(charactersS.IndexOf(s[i+2]).ToString("000"));
+                int i1 = charIndexMap[s[i]];
+                int i2 = charIndexMap[s[i + 1]];
+                int i3 = charIndexMap[s[i + 2]];
 
-                tempV3[vPos] = new Vector3Int(i1,i2,i3);
+                tempV3[vPos] = new Vector3Int(i1, i2, i3);
 
                 vPos++;
                 dataPos1 += 1;
@@ -216,5 +230,4 @@ namespace Evernorth.ColourCodes
 
         }
     }
-
 }

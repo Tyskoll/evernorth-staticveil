@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using UnityEngine;
 
@@ -10,7 +11,7 @@ namespace Evernorth.ColourCodes
     {
         public char[,,] CharArray3D;
         public string characters = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz1234567890!@#$£%^&*()-_=+[{]}|\\;:'\",./<>?`~ \n\r\t";
-        public string charactersE = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz1234567890™!%^&*<>?¤†×÷‡±¶§«»©®æÆÇ;()ÊËÉÈìÍÌÎÏ.œŒôöòõøÓÔÕØÒšŠûÙÚÛŸýÝžŽªÞþƒßµðÐ¬¿¡¥£€¢¹²³½¼¾¦üéâäàåçêëèïîùÿÖÜáíóúñÑАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ"; 
+        public string charactersE = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz1234567890™!%^&*<>?¤†×÷‡±¶§«»©®æÆÇ;()ÊËÉÈìÍÌÎÏ.œŒôöòõøÓÔÕØÒšŠûÙÚÛŸýÝžŽªÞþƒßµðÐ¬¿¡¥£€¢¹²³½¼¾¦üéâäàåçêëèïîùÿÖÜáíóúñÑАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ";
         public string charactersS;
 
         public byte[] iSeed;
@@ -38,13 +39,13 @@ namespace Evernorth.ColourCodes
 
         public void UniqueStringCheck()
         {
-            //For testing
+            // For testing
             CheckUnique(charactersE);
         }
 
         public void CheckUnique(string str)
         {
-            //For testing
+            // For testing
             string repeated = "";
             string one = "";
             string two = "";
@@ -57,19 +58,19 @@ namespace Evernorth.ColourCodes
                     if ((one == two) && (i != j))
                     {
                         repeated = repeated + $"{one}\n";
-                    } 
+                    }
                 }
             }
         }
 
         public Encrypt()
         {
-            //For testing
-            //UniqueStringCheck();
+            // For testing
+            // UniqueStringCheck();
 
             iSeed = Seed();
 
-            CharArray3D = new char[255, 255, 255];
+            CharArray3D = new char[256, 256, 256];
             CharToColorKey = new Dictionary<char, Vector3Int>();
             AssignCharColors();
 
@@ -84,14 +85,13 @@ namespace Evernorth.ColourCodes
 
             if (isString)
             {
-                dataLengthTotal = stringData.Length * 2;// + (stringData.Length * 3);
+                dataLengthTotal = stringData.Length * 2; // + (stringData.Length * 3);
 
                 eV3Data = new Vector3Int[stringData.Length];
                 eV3Data = StringToColor(stringData);
 
                 Debug.Log($"StringDataL: {stringData.Length}");
                 Debug.Log($"eV3DataL: {eV3Data.Length}");
-
 
                 eStringData = VectorToString(eV3Data);
             }
@@ -104,54 +104,45 @@ namespace Evernorth.ColourCodes
             isEncrypting = false;
         }
 
-        // Generate random Vector3Int for each char in character string
+        // Generate cryptographically random, collision-free Vector3Int for each char in character string
         public void AssignCharColors()
         {
-            int x;
-            int y;
-            int z;
-            Vector3Int cPos;
-
             foreach (char c in characters)
             {
-                x = UnityEngine.Random.Range(10, 246);
-                y = UnityEngine.Random.Range(10, 246);
-                z = UnityEngine.Random.Range(10, 246);
+                if (CharToColorKey.ContainsKey(c))
+                    continue;
 
-                cPos = new Vector3Int(x, y, z);
-
-                try
+                bool assigned = false;
+                while (!assigned)
                 {
-                    if (IndexZero(cPos))
-                    {
-                        CharArray3D[cPos.x, cPos.y, cPos.z] = c;
-                        SetCharColorPair(cPos, c);
-                    }
-                    else
-                    {
-                        Debug.Log($"Index not empty at: {cPos.ToString()}, occupied by: {CharArray3D[cPos.x, cPos.y, cPos.z].ToString()}");
-                    }
+                    int x = RandomNumberGenerator.GetInt32(0, 256);
+                    int y = RandomNumberGenerator.GetInt32(0, 256);
+                    int z = RandomNumberGenerator.GetInt32(0, 256);
 
-                }
-                catch (Exception e)
-                {
-                    Debug.Log($"Error: {e}");
+                    Vector3Int cPos = new Vector3Int(x, y, z);
+
+                    try
+                    {
+                        if (IndexZero(cPos))
+                        {
+                            CharArray3D[cPos.x, cPos.y, cPos.z] = c;
+                            SetCharColorPair(cPos, c);
+                            assigned = true;
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogError($"Error assigning char color: {e}");
+                        break;
+                    }
                 }
             }
         }
 
-        // Cheeck if the index position is empty
+        // Check if the index position is empty
         public bool IndexZero(Vector3Int cPos)
         {
-            string c = CharArray3D[cPos.x, cPos.y, cPos.z].ToString();
-
-            bool isZero = CharArray3D[cPos.x, cPos.y, cPos.z] == '\u0000';
-
-            switch (isZero)
-            {
-                case true: return true;
-                case false: return false;
-            }
+            return CharArray3D[cPos.x, cPos.y, cPos.z] == '\u0000';
         }
 
         // Add a KeyValuePair to the dictionary
@@ -183,13 +174,12 @@ namespace Evernorth.ColourCodes
         public string Shuffle(string str)
         {
             char[] array = str.ToCharArray();
-            System.Random rng = new System.Random();
             int n = array.Length;
             while (n > 1)
             {
                 n--;
-                int k = rng.Next(n + 1);
-                var value = array[k];
+                int k = RandomNumberGenerator.GetInt32(0, n + 1);
+                char value = array[k];
                 array[k] = array[n];
                 array[n] = value;
             }
@@ -216,43 +206,50 @@ namespace Evernorth.ColourCodes
         public byte[] Seed()
         {
             byte[] seedValue = new byte[4096];
+            RandomNumberGenerator.Fill(seedValue);
 
-            for(int i = 0; i < 4095; i++)
-            {
-                int d = UnityEngine.Random.Range(0, 10);
-                seedValue[i] = (byte)d;
-            }
-
-            //iSeed printing
-            string s = "";
+            // iSeed printing (hexadecimal representation for full 0-255 byte range)
+            StringBuilder sb = new StringBuilder(seedValue.Length * 2);
             for (int i = 0; i < seedValue.Length; i++)
             {
-                s += seedValue[i];
+                sb.Append(seedValue[i].ToString("X2"));
             }
 
             iSeed = seedValue;
-            iSeedTxt = s;
+            iSeedTxt = sb.ToString();
 
             return seedValue;
         }
 
-        
         public Vector3Int[] Shift(Vector3Int[] cArray)
         {
+            if (cArray == null || cArray.Length == 0)
+                return cArray;
+
             int seedPos = 0;
 
-            for(int i = 0; i < cArray.Length; i++)
+            // Initialization Vector (IV) derived from the start of the cryptographic seed
+            Vector3Int prev = new Vector3Int(iSeed[0], iSeed[1], iSeed[2]);
+
+            for (int i = 0; i < cArray.Length; i++)
             {
-                if (seedPos >= 4095)
+                if (seedPos + 3 >= iSeed.Length)
                     seedPos = 0;
 
-                cArray[i].x += iSeed[seedPos];
-                seedPos++;
-                cArray[i].y -= iSeed[seedPos];
-                seedPos++;
-                cArray[i].z += iSeed[seedPos];
-                seedPos++;
-                seedPos++;  //with room to include alpha value
+                // 1. Polyalphabetic keystream shift across the full 0-255 byte range
+                int x = (cArray[i].x + iSeed[seedPos]) % 256;
+                int y = (cArray[i].y - iSeed[seedPos + 1] + 256) % 256;
+                int z = (cArray[i].z + iSeed[seedPos + 2]) % 256;
+
+                // 2. Cipher Block Chaining (XOR diffusion with previous encrypted pixel)
+                x ^= prev.x;
+                y ^= prev.y;
+                z ^= prev.z;
+
+                cArray[i] = new Vector3Int(x, y, z);
+                prev = cArray[i];
+
+                seedPos += 4; // Keeps your 4-byte stride (room to include alpha channel)
             }
 
             uniqueValueCount = cArray.Distinct().Count();
@@ -263,24 +260,21 @@ namespace Evernorth.ColourCodes
         public string VectorToString(Vector3Int[] eV3Data)
         {
             Debug.Log("VectorToString");
-
             Debug.Log($"eV3DataL: {eV3Data.Length}");
 
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new StringBuilder(eV3Data.Length * 3);
 
             for (int i = 0; i < eV3Data.Length; i++)
             {
                 try
                 {
-                    sb.Append(charactersS[int.Parse(eV3Data[i].x.ToString("000"))]);
-                    sb.Append(charactersS[int.Parse(eV3Data[i].y.ToString("000"))]);
-                    sb.Append(charactersS[int.Parse(eV3Data[i].z.ToString("000"))]);
+                    sb.Append(charactersS[eV3Data[i].x]);
+                    sb.Append(charactersS[eV3Data[i].y]);
+                    sb.Append(charactersS[eV3Data[i].z]);
                 }
-                catch(Exception e)
+                catch (Exception e)
                 {
-                    Debug.LogError(
-                        $"ERROR: " +
-                        $"\nDataPos: {dataPos2}");
+                    Debug.LogError($"ERROR at DataPos {dataPos2}: {e}");
                 }
 
                 dataPos2 += 1;
@@ -294,7 +288,4 @@ namespace Evernorth.ColourCodes
             return vString;
         }
     }
-
-
-
 }
