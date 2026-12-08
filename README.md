@@ -1,4 +1,4 @@
-# evernorth-color-codes
+# StaticVeil: RGB-CBC
 
 Copyright 2023–2026 Evernorth Software & Entertainment. All Rights Reserved.
 
