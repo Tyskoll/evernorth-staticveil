@@ -4,13 +4,13 @@ Copyright 2023–2026 Evernorth Software & Entertainment. All Rights Reserved.
 
 **Next-generation multi-dimensional color encryption built in Unity C#.**
 
-`evernorth-color-codes` transforms raw plaintext into high-entropy RGB pixel values, optical color streams, and shuffled multi-script ciphertexts using a randomized 3D `Vector3Int` coordinate lattice, a 4,096-byte cryptographic keystream, and block-chained XOR diffusion.
+`SV-RGB-CBC` transforms raw plaintext into high-entropy RGB pixel values, optical color streams, and shuffled multi-script ciphertexts using a randomized 3D `Vector3Int` coordinate lattice, a 4,096-byte cryptographic keystream, and block-chained XOR diffusion.
 
 ### Built to Withstand Brute-Force, AI, and Quantum Attacks
 
 - **Uncrackable Without the Session Keys or Passphrase:** Every session generates a brand-new randomized 3D coordinate space across 16,777,216 possible RGB voxels (`256^3`), a fresh 4,096-byte cryptographic keystream (`2^32,768` bits of state), and a freshly shuffled 256-glyph multi-alphabet table (`256!` permutations). Without the passphrase or active runtime key state, there is no static pattern, header, or mathematical shortcut to reverse-engineer the payload.
 - **Immune to AI Pattern-Recognition:** Large language models and neural cryptanalysis rely on statistical frequency, structural repetition, and predictable language patterns. Full `0–255` modulo shifting combined with Cipher Block Chaining flattens character frequency completely—encrypting 100 KB of repeated characters produces uniform RGB static indistinguishable from white noise.
-- **Post-Quantum Resistant by Design:** Quantum computers running Shor's algorithm threaten asymmetric encryption (RSA, ECC) by exploiting prime-factorization and elliptic-curve structure. Because `evernorth-color-codes` operates on pure symmetric spatial substitution, modulo arithmetic, and XOR diffusion, there is zero algebraic structure for quantum factoring algorithms to exploit.
+- **Post-Quantum Resistant by Design:** Quantum computers running Shor's algorithm threaten asymmetric encryption (RSA, ECC) by exploiting prime-factorization and elliptic-curve structure. Because `SV-RGB-CBC` operates on pure symmetric spatial substitution, modulo arithmetic, and XOR diffusion, there is zero algebraic structure for quantum factoring algorithms to exploit.
 
 ---
 
