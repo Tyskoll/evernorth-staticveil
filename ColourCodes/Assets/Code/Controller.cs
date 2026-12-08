@@ -132,17 +132,57 @@ namespace Evernorth.ColourCodes
 
         public void WriteToFile()
         {
-            string path = @"F:\Unity Projects\Text Output\eStringOut.txt";
-
-            FileStream stream = null;
-            stream = new FileStream(path, FileMode.OpenOrCreate);
-
-            using (StreamWriter writer = new StreamWriter(stream, System.Text.Encoding.UTF8))
+            try
             {
-                writer.Write(encrypt.eStringData);
-                writer.Close();
-            }
+                string outputDir = System.IO.Path.Combine(Application.persistentDataPath, "Output");
+                System.IO.Directory.CreateDirectory(outputDir);
 
+                bool wroteAnything = false;
+
+                // 1. Write the encrypted glyph string if present (String mode)
+                string encryptedText = !string.IsNullOrEmpty(ioServer?.sDataStream)
+                    ? ioServer.sDataStream
+                    : encrypt?.eStringData;
+
+                if (!string.IsNullOrEmpty(encryptedText))
+                {
+                    string textPath = System.IO.Path.Combine(outputDir, "eStringOut.txt");
+                    System.IO.File.WriteAllText(textPath, encryptedText, System.Text.Encoding.UTF8);
+                    wroteAnything = true;
+                }
+
+                // 2. Grab the Texture2D directly from imagePixelCode's "_BaseMap" material slot (Vector3 Texture mode)
+                Texture2D targetTexture = null;
+                if (imagePixelCode != null && imagePixelCode.material != null)
+                {
+                    targetTexture = imagePixelCode.material.GetTexture("_BaseMap") as Texture2D;
+                }
+
+                if (targetTexture != null)
+                {
+                    byte[] pngBytes = targetTexture.EncodeToPNG();
+                    if (pngBytes != null && pngBytes.Length > 0)
+                    {
+                        string pngPath = System.IO.Path.Combine(outputDir, "encrypted.png");
+                        System.IO.File.WriteAllBytes(pngPath, pngBytes);
+                        wroteAnything = true;
+                    }
+                }
+
+                if (wroteAnything)
+                {
+                    Debug.Log($"[Evernorth] Successfully exported files to: {outputDir}");
+                    Application.OpenURL("file://" + outputDir);
+                }
+                else
+                {
+                    Debug.LogWarning("[Evernorth] Nothing to write yet—encrypt text and hit Send first.");
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogError($"[Evernorth] Failed to write output files: {ex.Message}");
+            }
         }
 
         #region Tokenizer
