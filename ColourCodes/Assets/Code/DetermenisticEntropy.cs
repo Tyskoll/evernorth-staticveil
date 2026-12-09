@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Evernorth.ColourCodes
+namespace Evernorth.StaticVeil
 {
     /// <summary>
     /// Unified CSPRNG abstraction allowing Encrypt.cs and Controller.cs to seamlessly
@@ -47,7 +47,7 @@ namespace Evernorth.ColourCodes
 
         public PassphraseEntropySource(
             string passphrase,
-            string saltString = "Evernorth.ColourCodes.v1",
+            string saltString = "Evernorth.StaticVeil.v1",
             int iterations = 50_000)
         {
             if (string.IsNullOrEmpty(passphrase))

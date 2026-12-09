@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace Evernorth.ColourCodes
+namespace Evernorth.StaticVeil
 {
     public class Tokenize
     {

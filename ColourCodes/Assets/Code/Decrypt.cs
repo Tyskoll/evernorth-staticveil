@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 
-namespace Evernorth.ColourCodes
+namespace Evernorth.StaticVeil
 {
     public class Decrypt
     {

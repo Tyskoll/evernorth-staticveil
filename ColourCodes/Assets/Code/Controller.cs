@@ -10,7 +10,7 @@ using UnityEngine.UI;
 using UnityEditor;
 #endif
 
-namespace Evernorth.ColourCodes
+namespace Evernorth.StaticVeil
 {
     public class Controller : MonoBehaviour
     {
@@ -163,10 +163,6 @@ namespace Evernorth.ColourCodes
 
         #region PNG Upload & Export
 
-        /// <summary>
-        /// Wire this method to your UI "Upload PNG" Button OnClick() event.
-        /// Loads the PNG into the preview and enables the Decrypt button without auto-decrypting.
-        /// </summary>
         public void OnUploadPngButtonClicked()
         {
             string filePath = OpenPngFileDialog();
@@ -176,9 +172,6 @@ namespace Evernorth.ColourCodes
             LoadPng(filePath);
         }
 
-        /// <summary>
-        /// Optional: Wire this to a "Save PNG" button to export the active encrypted texture cleanly.
-        /// </summary>
         public void OnSavePngButtonClicked()
         {
             if (texture == null || texture.texture == null)

@@ -2,7 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace Evernorth.ColourCodes
+namespace Evernorth.StaticVeil
 {
     public class Texture
     {
