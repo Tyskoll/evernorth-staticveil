@@ -10844,50 +10844,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b7821318731bddd42a78eecb6cb585ec, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  imagePixelCode: {fileID: 1301391573}
-  imageColorStream: {fileID: 1043965256}
-  currentColor:
-    serializedVersion: 2
-    rgba: 0
-  isEncrypting: 0
-  isEncrypted: 0
-  isDecrypted: 0
-  hasData: 0
-  bCasting: 0
-  endOfStream: 0
-  sentData: 0
-  isDecrypting: 0
-  compareMatch: 0
-  ticker: 0
-  inputEncryptPassphrase: {fileID: 1695219915}
-  inputDecryptPassphrase: {fileID: 2023760681}
-  textShiftSeed: {fileID: 1884756260}
-  textInput: {fileID: 593081105}
-  textOutput: {fileID: 838401096}
-  textValidate: {fileID: 556269445}
-  textFileLength: {fileID: 816945747}
-  btn_encrypt: {fileID: 901394288}
-  btn_send: {fileID: 678573289}
-  btn_decrypt: {fileID: 1148063633}
-  btn_strCompare: {fileID: 1446267510}
-  btn_uploadPng: {fileID: 1548375170}
-  btn_savePng: {fileID: 0}
-  tgl_isString: {fileID: 2138540991}
-  tgl_isVector3: {fileID: 1953056093}
-  tgl_isRendering: {fileID: 995578117}
-  tgl_isTexturing: {fileID: 1440128025}
-  decryptValue: 0
-  slider_DecryptPercentage: {fileID: 61432595}
-  decryptPercentage_txt: {fileID: 217095766}
-  sliderDecryptFillImage: {fileID: 1166315333}
-  encryptValue: 0
-  slider_EncryptPercentage: {fileID: 1424578693}
-  encryptPercentage_txt: {fileID: 596259673}
-  sliderEncryptFillImage: {fileID: 213499985}
-  isString: 1
-  isVector3: 0
-  isTexturing: 0
-  isRendering: 0
+  FooterLogo: {fileID: 21300000, guid: 6e8fde52d92f35542a7c86b7fe338067, type: 3}
 --- !u!4 &1467724702
 Transform:
   m_ObjectHideFlags: 0
