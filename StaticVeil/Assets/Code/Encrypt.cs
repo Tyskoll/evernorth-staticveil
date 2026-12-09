@@ -11,6 +11,7 @@ namespace Evernorth.StaticVeil.Core
         public byte[] CipherBytes;
         public byte[] IV;
         public byte[] ISeed;
+        public byte[] FramedCarrierBytes;
         public string GlyphCiphertext;
         public bool UsedPassphrase;
     }
@@ -19,6 +20,7 @@ namespace Evernorth.StaticVeil.Core
     {
         public const int ISeedLength = 4096;
         public const int IvLength = 16;
+        public const int WireHeaderLength = 20; // 16-byte IV + 4-byte big-endian uint32 cipher length
 
         private static readonly char[] GlyphAlphabet = Build256GlyphAlphabet();
         private static readonly Dictionary<char, byte> GlyphToByteLookup = BuildReverseGlyphMap(GlyphAlphabet);
@@ -57,17 +59,19 @@ namespace Evernorth.StaticVeil.Core
                 int coordX = iSeed[seedIdx];
                 int coordY = iSeed[(seedIdx + 1) % ISeedLength];
                 int coordZ = iSeed[(seedIdx + 2) % ISeedLength];
-                byte latticeMix = (byte)(((coordX * 31) ^ (coordY * 17) ^ (coordZ * 13) ^ iSeed[seedIdx]) & 0xFF);
+                byte latticeMix = (byte)(((coordX * 31) ^ (coordY * 17) ^ (coordZ * 13) ^ coordX) & 0xFF);
 
                 byte chained = (byte)(payloadBytes[i] ^ prev[i % IvLength] ^ latticeMix);
                 cipherBytes[i] = chained;
                 prev[i % IvLength] = chained;
             }
 
-            var sb = new StringBuilder(cipherBytes.Length);
-            for (int i = 0; i < cipherBytes.Length; i++)
+            byte[] framedBytes = PackWireFrame(iv, cipherBytes);
+
+            var sb = new StringBuilder(framedBytes.Length);
+            for (int i = 0; i < framedBytes.Length; i++)
             {
-                sb.Append(GlyphAlphabet[cipherBytes[i]]);
+                sb.Append(GlyphAlphabet[framedBytes[i]]);
             }
 
             return new EncryptResult
@@ -75,13 +79,75 @@ namespace Evernorth.StaticVeil.Core
                 CipherBytes = cipherBytes,
                 IV = iv,
                 ISeed = iSeed,
+                FramedCarrierBytes = framedBytes,
                 GlyphCiphertext = sb.ToString(),
                 UsedPassphrase = hasPassphrase
             };
         }
 
         /// <summary>
-        /// Derives a 256-bit key via PBKDF2-HMAC-SHA256 (1 block = 100,000 iterations)
+        /// Prepends the 16-byte IV and a 4-byte big-endian uint32 cipher byte count
+        /// so PNG and 256-glyph carriers are self-contained and exact-length across Unity and Web.
+        /// </summary>
+        public static byte[] PackWireFrame(byte[] iv, byte[] cipherBytes)
+        {
+            if (iv == null || iv.Length < IvLength)
+                throw new ArgumentException("IV must be at least 16 bytes.", nameof(iv));
+
+            int cipherLen = cipherBytes?.Length ?? 0;
+            byte[] framed = new byte[WireHeaderLength + cipherLen];
+            Buffer.BlockCopy(iv, 0, framed, 0, IvLength);
+
+            uint len = (uint)cipherLen;
+            framed[16] = (byte)((len >> 24) & 0xFF);
+            framed[17] = (byte)((len >> 16) & 0xFF);
+            framed[18] = (byte)((len >> 8) & 0xFF);
+            framed[19] = (byte)(len & 0xFF);
+
+            if (cipherLen > 0)
+            {
+                Buffer.BlockCopy(cipherBytes, 0, framed, WireHeaderLength, cipherLen);
+            }
+            return framed;
+        }
+
+        public static bool TryUnpackWireFrame(byte[] framedBytes, out byte[] iv, out byte[] cipherBytes, out string error)
+        {
+            iv = null;
+            cipherBytes = null;
+            error = null;
+
+            if (framedBytes == null || framedBytes.Length < WireHeaderLength)
+            {
+                error = "CARRIER TOO SHORT (<20B HEADER)";
+                return false;
+            }
+
+            iv = new byte[IvLength];
+            Buffer.BlockCopy(framedBytes, 0, iv, 0, IvLength);
+
+            uint cipherLen = ((uint)framedBytes[16] << 24)
+                           | ((uint)framedBytes[17] << 16)
+                           | ((uint)framedBytes[18] << 8)
+                           | framedBytes[19];
+
+            int available = framedBytes.Length - WireHeaderLength;
+            if (cipherLen > (uint)available)
+            {
+                error = "TRUNCATED CARRIER PAYLOAD";
+                return false;
+            }
+
+            cipherBytes = new byte[cipherLen];
+            if (cipherLen > 0)
+            {
+                Buffer.BlockCopy(framedBytes, WireHeaderLength, cipherBytes, 0, (int)cipherLen);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Derives a 256-bit key via PBKDF2-HMAC-SHA256 (100,000 iterations)
         /// and expands it to 4,096 bytes using AES-256 CTR mode.
         /// </summary>
         public static byte[] DeriveISeed(string passphrase, byte[] iv)

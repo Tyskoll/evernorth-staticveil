@@ -8,6 +8,7 @@ using Evernorth.StaticVeil.Core;
 using Evernorth.StaticVeil.UI;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using VeilTexture = Evernorth.StaticVeil.Core.Texture;
 
 #if UNITY_EDITOR
@@ -66,6 +67,18 @@ namespace Evernorth.StaticVeil
             {
                 _ui.FooterLogoImage.sprite = FooterLogo;
                 _ui.FooterLogoImage.color = Color.white;
+                _ui.FooterLogoImage.preserveAspect = true;
+            }
+
+            EnsureSquareAspect(_ui.CarrierRawImage);
+            EnsureSquareAspect(_ui.StreamRawImage);
+
+            if (_ui.ProgressFillImage != null)
+            {
+                var fillR = _ui.ProgressFillImage.rectTransform;
+                fillR.anchorMin = Vector2.zero;
+                fillR.offsetMin = Vector2.zero;
+                fillR.offsetMax = Vector2.zero;
             }
 
             _ioServer = GetComponent<IOServer>();
@@ -76,6 +89,7 @@ namespace Evernorth.StaticVeil
             _ioServer.SetFps(15);
 
             _streamSwatchTexture = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            _streamSwatchTexture.filterMode = FilterMode.Point;
             _streamSwatchTexture.SetPixel(0, 0, new Color32(0x10, 0xB9, 0x81, 0xFF));
             _streamSwatchTexture.Apply();
             _ui.StreamRawImage.texture = _streamSwatchTexture;
@@ -87,6 +101,18 @@ namespace Evernorth.StaticVeil
 
             SetSourcePayload("{\"node\":\"EVERNORTH-SV-01\",\"sector\":\"SUNBURY-VIC\",\"status\":\"NOMINAL\"}");
             SetProgress(0f, "READY");
+        }
+
+        private static void EnsureSquareAspect(RawImage rawImg)
+        {
+            if (rawImg == null) return;
+            var fitter = rawImg.GetComponent<AspectRatioFitter>();
+            if (fitter == null)
+            {
+                fitter = rawImg.gameObject.AddComponent<AspectRatioFitter>();
+            }
+            fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fitter.aspectRatio = 1f;
         }
 
         private void OnDestroy()
@@ -121,7 +147,11 @@ namespace Evernorth.StaticVeil
 
             _ui.UploadPngBtn.onClick.AddListener(UploadCarrierPng);
             _ui.SavePngBtn.onClick.AddListener(SaveCarrierPng);
-            _ui.CopyGlyphBtn.onClick.AddListener(() => CopyToClipboard(_cachedGlyphCiphertext));
+            _ui.CopyGlyphBtn.onClick.AddListener(() =>
+            {
+                if (_glyphFieldDirty) SyncGlyphField();
+                CopyToClipboard(_cachedGlyphCiphertext);
+            });
 
             _ui.PlayStreamBtn.onClick.AddListener(ToggleStreamPlayback);
             _ui.ResetStreamBtn.onClick.AddListener(ResetStreamPlayback);
@@ -250,12 +280,14 @@ namespace Evernorth.StaticVeil
 
             if (_cachedGlyphCiphertext.Length > MaxInlineTmpChars)
             {
+                _ui.GlyphTextField.readOnly = true;
                 _ui.GlyphTextField.text =
                     $"[LARGE GLYPH PAYLOAD: {_cachedGlyphCiphertext.Length:N0} CHARS - USE COPY CIPHERTEXT]\n\n" +
                     _cachedGlyphCiphertext.Substring(0, MaxInlineTmpChars) + "...";
             }
             else
             {
+                _ui.GlyphTextField.readOnly = false;
                 _ui.GlyphTextField.text = _cachedGlyphCiphertext;
             }
         }
@@ -322,12 +354,8 @@ namespace Evernorth.StaticVeil
                 SetProgress(0.15f, "SELECTING FILE...");
                 yield return null;
 
-                string path = null;
 #if UNITY_EDITOR
-                path = EditorUtility.OpenFilePanel("Load Source Payload", Application.dataPath, "txt,md,json,csv,log");
-#else
-                path = Path.Combine(Application.dataPath, "Resources", "cantrbry_plus", "alice29.txt");
-#endif
+                string path = EditorUtility.OpenFilePanel("Load Source Payload", Application.dataPath, "txt,md,json,csv,log");
                 if (string.IsNullOrEmpty(path) || !File.Exists(path))
                 {
                     SetProgress(0f, "NO FILE SELECTED");
@@ -340,6 +368,18 @@ namespace Evernorth.StaticVeil
                 string content = File.ReadAllText(path, Encoding.UTF8);
                 SetSourcePayload(content);
                 SetProgress(1f, $"LOADED {Path.GetFileName(path)}");
+#else
+                var asset = Resources.Load<TextAsset>("cantrbry_plus/alice29");
+                if (asset != null)
+                {
+                    SetSourcePayload(asset.text);
+                    SetProgress(1f, "LOADED alice29.txt");
+                }
+                else
+                {
+                    SetProgress(0f, "NO BUNDLED PAYLOAD FOUND");
+                }
+#endif
             }
             finally
             {
@@ -390,7 +430,7 @@ namespace Evernorth.StaticVeil
                 yield return null;
 
                 if (_carrierTexture != null) Destroy(_carrierTexture);
-                var carrier = VeilTexture.BuildCarrierTexture(_lastCipherBytes);
+                var carrier = VeilTexture.BuildCarrierTexture(enc.FramedCarrierBytes);
                 _carrierTexture = carrier.Texture;
                 _ui.CarrierRawImage.texture = _carrierTexture;
                 _ui.CarrierRawImage.color = Color.white;
@@ -408,13 +448,9 @@ namespace Evernorth.StaticVeil
                     _ioServer.LoadStream(_lastCipherBytes);
                 }
 
-                string fullHex = Encrypt.BytesToHex(_lastISeed);
-                _ui.ISeedHexField.text = fullHex.Length > MaxISeedPreviewChars
-                    ? $"{fullHex.Substring(0, MaxISeedPreviewChars)}... ({_lastISeed.Length:N0} bytes)"
-                    : fullHex;
-                _ui.IvReadoutText.text = $"IV: [0x{_lastIv[0]:X2}, 0x{_lastIv[1]:X2}, 0x{_lastIv[2]:X2}]";
+                UpdateSeedReadout();
 
-                _ui.GridStatText.text = $"GRID\n{carrier.GridSize} × {carrier.GridSize} px";
+                _ui.GridStatText.text = $"GRID\n{carrier.GridSize} \u00D7 {carrier.GridSize} px";
                 _ui.UniqueVoxelsStatText.text = $"VOXELS\n{carrier.UniqueVoxels} / {carrier.GridSize * carrier.GridSize}";
                 _ui.EntropyStatText.text = $"ENTROPY\n{carrier.ShannonEntropy:F3} bits";
 
@@ -425,6 +461,22 @@ namespace Evernorth.StaticVeil
             finally
             {
                 _isBusy = false;
+            }
+        }
+
+        private void UpdateSeedReadout()
+        {
+            if (_lastISeed != null && _lastISeed.Length > 0)
+            {
+                string fullHex = Encrypt.BytesToHex(_lastISeed);
+                _ui.ISeedHexField.text = fullHex.Length > MaxISeedPreviewChars
+                    ? $"{fullHex.Substring(0, MaxISeedPreviewChars)}... ({_lastISeed.Length:N0} bytes)"
+                    : fullHex;
+            }
+
+            if (_lastIv != null && _lastIv.Length >= 3)
+            {
+                _ui.IvReadoutText.text = $"IV: [0x{_lastIv[0]:X2}, 0x{_lastIv[1]:X2}, 0x{_lastIv[2]:X2}]";
             }
         }
 
@@ -442,15 +494,25 @@ namespace Evernorth.StaticVeil
                 var sw = Stopwatch.StartNew();
                 DecryptResult result;
 
-                if (_activeCarrierIndex == 1 && !string.IsNullOrEmpty(_cachedGlyphCiphertext))
+                if (_activeCarrierIndex == 1)
                 {
                     SetProgress(0.25f, "1/3 READING GLYPHS...");
                     yield return null;
 
+                    string activeGlyphs = (!_ui.GlyphTextField.readOnly && !string.IsNullOrEmpty(_ui.GlyphTextField.text))
+                        ? _ui.GlyphTextField.text
+                        : _cachedGlyphCiphertext;
+
                     SetProgress(0.60f, "2/3 DECRYPTING...");
                     yield return null;
 
-                    result = Decrypt.DecryptFromGlyphText(_cachedGlyphCiphertext, _lastIv, _lastISeed, _ui.PassphraseInput.text);
+                    result = Decrypt.DecryptFromGlyphText(activeGlyphs, _lastIv, _lastISeed, _ui.PassphraseInput.text);
+                    if (result.ExtractedIv != null && result.ExtractedIv.Length >= Encrypt.IvLength)
+                    {
+                        _lastIv = result.ExtractedIv;
+                        _lastCipherBytes = result.ExtractedCipherBytes;
+                        UpdateSeedReadout();
+                    }
                 }
                 else
                 {
@@ -458,15 +520,22 @@ namespace Evernorth.StaticVeil
                     yield return null;
 
                     byte[] sourceCipher = _lastCipherBytes;
+                    byte[] sourceIv = _lastIv;
+
                     if ((sourceCipher == null || sourceCipher.Length == 0) && _carrierTexture != null)
                     {
-                        sourceCipher = VeilTexture.DecodeCarrierTexture(_carrierTexture).ExtractedCipherBytes;
+                        var decoded = VeilTexture.DecodeCarrierTexture(_carrierTexture);
+                        sourceCipher = decoded.ExtractedCipherBytes;
+                        if (decoded.ExtractedIv != null && decoded.ExtractedIv.Length >= Encrypt.IvLength)
+                        {
+                            sourceIv = decoded.ExtractedIv;
+                        }
                     }
 
                     SetProgress(0.60f, "2/3 DECRYPTING...");
                     yield return null;
 
-                    result = Decrypt.DecryptFromCipherBytes(sourceCipher, _lastIv, _lastISeed, _ui.PassphraseInput.text);
+                    result = Decrypt.DecryptFromCipherBytes(sourceCipher, sourceIv, _lastISeed, _ui.PassphraseInput.text);
                 }
 
                 SetProgress(0.85f, "3/3 VERIFYING...");
@@ -488,20 +557,42 @@ namespace Evernorth.StaticVeil
         private void RunComparison()
         {
             string actual = _fullDecryptedPayload ?? string.Empty;
-            string expected = !string.IsNullOrEmpty(_lastEncryptedSourceText)
-                ? _lastEncryptedSourceText
-                : (_fullSourcePayload ?? string.Empty);
+            string expected = _lastEncryptedSourceText;
 
             int outChars = actual.Length;
+
+            if (string.IsNullOrEmpty(expected))
+            {
+                _ui.OutputStatsText.text = $"OUT CHARS: {outChars} | EXTERNAL CARRIER";
+                _ui.IntegrityBadgeText.text = "DECRYPTED (NO LOCAL SOURCE)";
+                _ui.IntegrityBadgeText.color = new Color32(0x38, 0xBD, 0xF8, 0xFF);
+                return;
+            }
+
             bool exact = string.Equals(actual, expected, StringComparison.Ordinal);
 
-            _ui.OutputStatsText.text = $"OUT CHARS: {outChars} | ROUND-TRIP: {(exact ? "100% MATCH" : "DIFF")}";
-            _ui.IntegrityBadgeText.text = exact
-                ? "100% BIT-EXACT MATCH"
-                : "MISMATCH / WRONG KEY";
-            _ui.IntegrityBadgeText.color = exact
-                ? new Color32(0x10, 0xB9, 0x81, 0xFF)
-                : new Color32(0xF4, 0x3F, 0x5E, 0xFF);
+            string normActual = actual.Replace("\r\n", "\n").Replace('\r', '\n');
+            string normExpected = expected.Replace("\r\n", "\n").Replace('\r', '\n');
+            bool lineEndingDiffOnly = !exact && string.Equals(normActual, normExpected, StringComparison.Ordinal);
+
+            if (exact)
+            {
+                _ui.OutputStatsText.text = $"OUT CHARS: {outChars} | ROUND-TRIP: 100% MATCH";
+                _ui.IntegrityBadgeText.text = "100% BIT-EXACT MATCH";
+                _ui.IntegrityBadgeText.color = new Color32(0x10, 0xB9, 0x81, 0xFF);
+            }
+            else if (lineEndingDiffOnly)
+            {
+                _ui.OutputStatsText.text = $"OUT CHARS: {outChars} (EXP {expected.Length}) | CRLF/LF DIFF";
+                _ui.IntegrityBadgeText.text = "LINE-ENDING DIFF (CRLF/LF)";
+                _ui.IntegrityBadgeText.color = new Color32(0xF5, 0x9E, 0x0B, 0xFF);
+            }
+            else
+            {
+                _ui.OutputStatsText.text = $"OUT CHARS: {outChars} (EXP {expected.Length}) | DIFF";
+                _ui.IntegrityBadgeText.text = "MISMATCH / SOURCE DIFF";
+                _ui.IntegrityBadgeText.color = new Color32(0xF4, 0x3F, 0x5E, 0xFF);
+            }
         }
 
         private void UploadCarrierPng()
@@ -546,10 +637,16 @@ namespace Evernorth.StaticVeil
                 _ui.CarrierRawImage.color = Color.white;
 
                 var decoded = VeilTexture.DecodeCarrierTexture(_carrierTexture);
+                if (decoded.ExtractedIv != null && decoded.ExtractedIv.Length >= Encrypt.IvLength)
+                {
+                    _lastIv = decoded.ExtractedIv;
+                }
                 _lastCipherBytes = decoded.ExtractedCipherBytes;
+                _lastEncryptedSourceText = string.Empty;
                 _streamDirty = true;
+                UpdateSeedReadout();
 
-                _ui.GridStatText.text = $"GRID\n{decoded.GridSize} × {decoded.GridSize} px";
+                _ui.GridStatText.text = $"GRID\n{decoded.GridSize} \u00D7 {decoded.GridSize} px";
                 _ui.UniqueVoxelsStatText.text = $"VOXELS\n{decoded.UniqueVoxels} / {decoded.GridSize * decoded.GridSize}";
                 _ui.EntropyStatText.text = $"ENTROPY\n{decoded.ShannonEntropy:F3} bits";
                 ApplyCarrierMode(0);
@@ -617,7 +714,7 @@ namespace Evernorth.StaticVeil
             _streamSwatchTexture.SetPixel(0, 0, color);
             _streamSwatchTexture.Apply(false, false);
             _ui.StreamHexLabel.text = hex;
-            _ui.StreamTelemetryText.text = $"FRAME {currentFrame} / {totalFrames} • RGB({color.r}, {color.g}, {color.b})";
+            _ui.StreamTelemetryText.text = $"FRAME {currentFrame} / {totalFrames} \u2022 RGB({color.r}, {color.g}, {color.b})";
             if (!_ioServer.IsPlaying)
             {
                 _ui.PlayStreamBtn.GetComponentInChildren<TMPro.TMP_Text>().text = "Play Stream";
@@ -642,10 +739,12 @@ namespace Evernorth.StaticVeil
             if (u < 0f || u > 1f || v < 0f || v > 1f) return;
 
             int px = Mathf.Clamp(Mathf.FloorToInt(u * _carrierTexture.width), 0, _carrierTexture.width - 1);
-            int py = Mathf.Clamp(Mathf.FloorToInt(v * _carrierTexture.height), 0, _carrierTexture.height - 1);
-            Color32 c = _carrierTexture.GetPixel(px, py);
+            int topDownPy = Mathf.Clamp(Mathf.FloorToInt((1f - v) * _carrierTexture.height), 0, _carrierTexture.height - 1);
+            int unityPy = (_carrierTexture.height - 1) - topDownPy;
+
+            Color32 c = _carrierTexture.GetPixel(px, unityPy);
             string kind = c.a > 0 ? "PAYLOAD" : "PADDING (A=0)";
-            _ui.PixelInspectorText.text = $"XY: ({px}, {py}) | RGBA({c.r}, {c.g}, {c.b}, {c.a}) | {kind}";
+            _ui.PixelInspectorText.text = $"XY: ({px}, {topDownPy}) | RGBA({c.r}, {c.g}, {c.b}, {c.a}) | {kind}";
         }
 
         private void SetProgress(float normalized, string status)

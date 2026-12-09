@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -10,14 +11,20 @@ namespace Evernorth.StaticVeil.Core
         public int GridSize;
         public int UniqueVoxels;
         public double ShannonEntropy;
+        public byte[] ExtractedIv;
         public byte[] ExtractedCipherBytes;
     }
 
     public static class Texture
     {
-        public static CarrierTextureData BuildCarrierTexture(byte[] cipherBytes)
+        /// <summary>
+        /// Packs the 20-byte wire header (16B IV + 4B uint32 length) and cipher bytes
+        /// into an RGBA32 square texture in top-to-bottom, left-to-right raster order
+        /// so PNG pixels match HTML5 Canvas coordinates 1:1.
+        /// </summary>
+        public static CarrierTextureData BuildCarrierTexture(byte[] framedCarrierBytes)
         {
-            int byteCount = cipherBytes?.Length ?? 0;
+            int byteCount = framedCarrierBytes?.Length ?? 0;
             int pixelCount = Mathf.Max(1, Mathf.CeilToInt(byteCount / 3f));
             int gridSize = Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(pixelCount)));
 
@@ -26,7 +33,7 @@ namespace Evernorth.StaticVeil.Core
             tex.wrapMode = TextureWrapMode.Clamp;
 
             var pixels = new Color32[gridSize * gridSize];
-            var seenVoxels = new System.Collections.Generic.HashSet<uint>();
+            var seenVoxels = new HashSet<uint>();
             int[] freq = new int[256];
             int totalSamples = 0;
 
@@ -35,12 +42,16 @@ namespace Evernorth.StaticVeil.Core
                 int baseIdx = p * 3;
                 bool hasPayload = baseIdx < byteCount;
 
-                byte r = hasPayload ? cipherBytes[baseIdx] : (byte)0;
-                byte g = (baseIdx + 1) < byteCount ? cipherBytes[baseIdx + 1] : (byte)0;
-                byte b = (baseIdx + 2) < byteCount ? cipherBytes[baseIdx + 2] : (byte)0;
+                byte r = hasPayload ? framedCarrierBytes[baseIdx] : (byte)0;
+                byte g = (baseIdx + 1) < byteCount ? framedCarrierBytes[baseIdx + 1] : (byte)0;
+                byte b = (baseIdx + 2) < byteCount ? framedCarrierBytes[baseIdx + 2] : (byte)0;
                 byte a = hasPayload ? (byte)255 : (byte)0;
 
-                pixels[p] = new Color32(r, g, b, a);
+                // Map top-to-bottom scanline p into Unity's bottom-up Color32[] buffer
+                int row = p / gridSize;
+                int col = p % gridSize;
+                int unityIndex = (gridSize - 1 - row) * gridSize + col;
+                pixels[unityIndex] = new Color32(r, g, b, a);
 
                 if (hasPayload)
                 {
@@ -57,57 +68,69 @@ namespace Evernorth.StaticVeil.Core
             tex.SetPixels32(pixels);
             tex.Apply(false, false);
 
+            Encrypt.TryUnpackWireFrame(framedCarrierBytes, out byte[] iv, out byte[] cipherBytes, out _);
+
             return new CarrierTextureData
             {
                 Texture = tex,
                 GridSize = gridSize,
                 UniqueVoxels = seenVoxels.Count,
                 ShannonEntropy = ComputeShannonEntropy(freq, totalSamples),
-                ExtractedCipherBytes = (byte[])(cipherBytes ?? Array.Empty<byte>()).Clone()
+                ExtractedIv = iv ?? Array.Empty<byte>(),
+                ExtractedCipherBytes = cipherBytes ?? (byte[])(framedCarrierBytes ?? Array.Empty<byte>()).Clone()
             };
         }
 
-        public static CarrierTextureData DecodeCarrierTexture(Texture2D tex, int expectedByteLength = -1)
+        public static CarrierTextureData DecodeCarrierTexture(Texture2D tex)
         {
             if (tex == null) throw new ArgumentNullException(nameof(tex));
 
+            int w = tex.width;
+            int h = tex.height;
             Color32[] pixels = tex.GetPixels32();
-            var rawBytes = new System.Collections.Generic.List<byte>(pixels.Length * 3);
-            var seenVoxels = new System.Collections.Generic.HashSet<uint>();
+            var rawBytes = new List<byte>(pixels.Length * 3);
+            var seenVoxels = new HashSet<uint>();
             int[] freq = new int[256];
             int totalSamples = 0;
 
-            for (int i = 0; i < pixels.Length; i++)
+            for (int row = 0; row < h; row++)
             {
-                Color32 c = pixels[i];
-                if (c.a == 0) continue;
+                int unityRowBase = (h - 1 - row) * w;
+                for (int col = 0; col < w; col++)
+                {
+                    Color32 c = pixels[unityRowBase + col];
+                    if (c.a == 0) goto DoneReading;
 
-                rawBytes.Add(c.r);
-                rawBytes.Add(c.g);
-                rawBytes.Add(c.b);
+                    rawBytes.Add(c.r);
+                    rawBytes.Add(c.g);
+                    rawBytes.Add(c.b);
 
-                uint voxelKey = ((uint)c.r << 16) | ((uint)c.g << 8) | c.b;
-                seenVoxels.Add(voxelKey);
+                    uint voxelKey = ((uint)c.r << 16) | ((uint)c.g << 8) | c.b;
+                    seenVoxels.Add(voxelKey);
 
-                freq[c.r]++;
-                freq[c.g]++;
-                freq[c.b]++;
-                totalSamples += 3;
+                    freq[c.r]++;
+                    freq[c.g]++;
+                    freq[c.b]++;
+                    totalSamples += 3;
+                }
             }
 
-            byte[] result = rawBytes.ToArray();
-            if (expectedByteLength >= 0 && result.Length > expectedByteLength)
+        DoneReading:
+            byte[] allBytes = rawBytes.ToArray();
+            if (!Encrypt.TryUnpackWireFrame(allBytes, out byte[] iv, out byte[] cipherBytes, out _))
             {
-                Array.Resize(ref result, expectedByteLength);
+                iv = Array.Empty<byte>();
+                cipherBytes = allBytes;
             }
 
             return new CarrierTextureData
             {
                 Texture = tex,
-                GridSize = tex.width,
+                GridSize = w,
                 UniqueVoxels = seenVoxels.Count,
                 ShannonEntropy = ComputeShannonEntropy(freq, totalSamples),
-                ExtractedCipherBytes = result
+                ExtractedIv = iv,
+                ExtractedCipherBytes = cipherBytes
             };
         }
 
@@ -127,6 +150,7 @@ namespace Evernorth.StaticVeil.Core
             var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             if (!tex.LoadImage(bytes)) return null;
             tex.filterMode = FilterMode.Point;
+            tex.wrapMode = TextureWrapMode.Clamp;
             return tex;
         }
 

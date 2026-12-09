@@ -9,6 +9,8 @@ namespace Evernorth.StaticVeil.Core
         public bool Success;
         public string Plaintext;
         public byte[] PlaintextBytes;
+        public byte[] ExtractedIv;
+        public byte[] ExtractedCipherBytes;
         public string Diagnostic;
     }
 
@@ -68,7 +70,7 @@ namespace Evernorth.StaticVeil.Core
                 int coordX = activeISeed[seedIdx];
                 int coordY = activeISeed[(seedIdx + 1) % Encrypt.ISeedLength];
                 int coordZ = activeISeed[(seedIdx + 2) % Encrypt.ISeedLength];
-                byte latticeMix = (byte)(((coordX * 31) ^ (coordY * 17) ^ (coordZ * 13) ^ activeISeed[seedIdx]) & 0xFF);
+                byte latticeMix = (byte)(((coordX * 31) ^ (coordY * 17) ^ (coordZ * 13) ^ coordX) & 0xFF);
 
                 byte currentCipher = cipherBytes[i];
                 plainBytes[i] = (byte)(currentCipher ^ prev[i % Encrypt.IvLength] ^ latticeMix);
@@ -82,11 +84,13 @@ namespace Evernorth.StaticVeil.Core
                 Success = true,
                 Plaintext = plaintext,
                 PlaintextBytes = plainBytes,
+                ExtractedIv = iv,
+                ExtractedCipherBytes = cipherBytes,
                 Diagnostic = "DECRYPTED"
             };
         }
 
-        public static DecryptResult DecryptFromGlyphText(string glyphText, byte[] iv, byte[] iSeed, string passphrase)
+        public static DecryptResult DecryptFromGlyphText(string glyphText, byte[] fallbackIv, byte[] iSeed, string passphrase)
         {
             if (string.IsNullOrEmpty(glyphText))
             {
@@ -119,7 +123,13 @@ namespace Evernorth.StaticVeil.Core
                 bytes.Add((byte)decoded);
             }
 
-            return DecryptFromCipherBytes(bytes.ToArray(), iv, iSeed, passphrase);
+            byte[] allBytes = bytes.ToArray();
+            if (Encrypt.TryUnpackWireFrame(allBytes, out byte[] framedIv, out byte[] framedCipher, out _))
+            {
+                return DecryptFromCipherBytes(framedCipher, framedIv, iSeed, passphrase);
+            }
+
+            return DecryptFromCipherBytes(allBytes, fallbackIv, iSeed, passphrase);
         }
     }
 }

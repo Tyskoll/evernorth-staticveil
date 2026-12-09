@@ -618,7 +618,7 @@ MonoBehaviour:
       m_Data: 0
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 20524
+    - m_Data: 45950
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -651,7 +651,7 @@ MonoBehaviour:
       m_Data: 0
     m_ExpandedIDs:
     - m_Data: 0
-    - m_Data: 20524
+    - m_Data: 45950
     m_RenameOverlay:
       m_UserAcceptedRename: 0
       m_Name: 
@@ -805,8 +805,7 @@ MonoBehaviour:
   m_SceneHierarchy:
     m_TreeViewState:
       scrollPos: {x: 0, y: 0}
-      m_SelectedIDs:
-      - m_Data: 764
+      m_SelectedIDs: []
       m_LastClickedID:
         m_Data: 0
       m_ExpandedIDs: []
@@ -1363,7 +1362,7 @@ MonoBehaviour:
   m_Position:
     m_Target: {x: 1148.4277, y: 44.3095, z: -142.7407}
     speed: 2
-    m_Value: {x: 0, y: 0, z: 0}
+    m_Value: {x: 1148.4277, y: 44.3095, z: -142.7407}
   m_RenderMode: 0
   m_CameraMode:
     drawMode: 0
@@ -1411,7 +1410,7 @@ MonoBehaviour:
   m_Rotation:
     m_Target: {x: -0.057271022, y: -0.015876349, z: 0.00091078365, w: -0.99823344}
     speed: 2
-    m_Value: {x: -0.08717229, y: 0.89959055, z: -0.21045254, w: -0.3726226}
+    m_Value: {x: -0.05727102, y: -0.015876349, z: 0.00091078365, w: -0.99823344}
   m_Size:
     m_Target: 10
     speed: 2
