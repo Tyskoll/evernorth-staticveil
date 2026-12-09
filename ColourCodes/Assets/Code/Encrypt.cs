@@ -24,6 +24,8 @@ namespace Evernorth.ColourCodes
 
         public Dictionary<char, Vector3Int> CharToColorKey;
         public Dictionary<Vector3Int, char> ColorToCharKey;
+        public Vector3Int Utf8EscapeVec;
+        public Vector3Int[] ByteToColorKey;
         public Dictionary<int, char> IntToCharKey;
         public List<char> UsedChars;
 
@@ -33,6 +35,8 @@ namespace Evernorth.ColourCodes
         public bool isEncrypted;
         public bool isEncrypting;
         public bool isString;
+
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
         /// <summary>
         /// Initializes Encrypt using either a passphrase (deterministic cross-machine mode)
@@ -44,8 +48,8 @@ namespace Evernorth.ColourCodes
         }
 
         /// <summary>
-        /// Rebuilds iSeed, the 3D coordinate lattice, and the shuffled glyph alphabet
-        /// from the provided passphrase (or hardware entropy if empty).
+        /// Rebuilds iSeed, the 3D coordinate lattice, the shuffled glyph alphabet,
+        /// and the full-Unicode UTF-8 escape voxels from the provided passphrase.
         /// </summary>
         public void InitializeWithPassphrase(string passphrase)
         {
@@ -55,12 +59,36 @@ namespace Evernorth.ColourCodes
             {
                 iSeed = Seed(entropy);
 
-                _occupiedCoords = new HashSet<Vector3Int>(characters.Length);
+                _occupiedCoords = new HashSet<Vector3Int>(characters.Length + 257);
                 CharToColorKey = new Dictionary<char, Vector3Int>(characters.Length);
+                ColorToCharKey = new Dictionary<Vector3Int, char>(characters.Length);
                 AssignCharColors(entropy);
 
                 charactersS = Shuffle(charactersE, entropy);
+
+                // Reserve collision-free UTF-8 escape sentinel + 256 byte voxels for arbitrary Unicode symbols
+                Utf8EscapeVec = AllocUniqueVoxel(entropy);
+                ByteToColorKey = new Vector3Int[256];
+                for (int b = 0; b < 256; b++)
+                {
+                    ByteToColorKey[b] = AllocUniqueVoxel(entropy);
+                }
+
                 IntToCharKey = new Dictionary<int, char>();
+            }
+        }
+
+        private Vector3Int AllocUniqueVoxel(IEntropySource entropy)
+        {
+            while (true)
+            {
+                int x = entropy.NextInt(256);
+                int y = entropy.NextInt(256);
+                int z = entropy.NextInt(256);
+                Vector3Int cPos = new Vector3Int(x, y, z);
+
+                if (_occupiedCoords.Add(cPos))
+                    return cPos;
             }
         }
 
@@ -70,11 +98,22 @@ namespace Evernorth.ColourCodes
             isEncrypted = false;
             dataPos1 = 0;
             dataPos2 = 0;
+            eStringData = string.Empty;
+            vString = string.Empty;
+
+            if (string.IsNullOrEmpty(stringData))
+            {
+                dataLengthTotal = 0;
+                eV3Data = Array.Empty<Vector3Int>();
+                isEncrypting = false;
+                isEncrypted = true;
+                return;
+            }
 
             if (isString)
             {
-                dataLengthTotal = stringData.Length * 2;
                 eV3Data = StringToColor(stringData);
+                dataLengthTotal = stringData.Length + eV3Data.Length;
                 eStringData = VectorToString(eV3Data);
             }
             else
@@ -93,47 +132,74 @@ namespace Evernorth.ColourCodes
                 if (CharToColorKey.ContainsKey(c))
                     continue;
 
-                bool assigned = false;
-                while (!assigned)
-                {
-                    int x = entropy.NextInt(256);
-                    int y = entropy.NextInt(256);
-                    int z = entropy.NextInt(256);
-
-                    Vector3Int cPos = new Vector3Int(x, y, z);
-
-                    try
-                    {
-                        if (_occupiedCoords.Add(cPos))
-                        {
-                            SetCharColorPair(cPos, c);
-                            assigned = true;
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        Debug.LogError($"Error assigning char color: {e}");
-                        break;
-                    }
-                }
+                Vector3Int cPos = AllocUniqueVoxel(entropy);
+                SetCharColorPair(cPos, c);
             }
         }
 
         public void SetCharColorPair(Vector3Int col, char c)
         {
             CharToColorKey.Add(c, col);
+            ColorToCharKey.Add(col, c);
         }
 
+        /// <summary>
+        /// Encodes any string (including supplementary surrogate pairs, smart punctuation,
+        /// and lone UTF-16 surrogates) into collision-free 3D voxels before applying shift + CBC-XOR.
+        /// </summary>
         public Vector3Int[] StringToColor(string s)
         {
-            Vector3Int[] cArray = new Vector3Int[s.Length];
+            List<Vector3Int> rawVoxels = new List<Vector3Int>(s.Length);
 
-            for (int i = 0; i < cArray.Length; i++)
+            for (int i = 0; i < s.Length; i++)
             {
-                cArray[i] = ColorLookup(s[i]);
+                char ch = s[i];
+
+                // Handle valid UTF-16 surrogate pairs (emojis / astral plane U+10000..U+10FFFF) as a single scalar value
+                if (char.IsHighSurrogate(ch) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    string scalarStr = s.Substring(i, 2);
+                    byte[] utf8Bytes = StrictUtf8.GetBytes(scalarStr);
+                    rawVoxels.Add(Utf8EscapeVec);
+                    rawVoxels.Add(ByteToColorKey[utf8Bytes.Length]);
+                    for (int b = 0; b < utf8Bytes.Length; b++)
+                    {
+                        rawVoxels.Add(ByteToColorKey[utf8Bytes[b]]);
+                    }
+                    i++;
+                    dataPos1 += 2;
+                    continue;
+                }
+
+                if (CharToColorKey.TryGetValue(ch, out Vector3Int colV))
+                {
+                    rawVoxels.Add(colV);
+                }
+                else if (char.IsSurrogate(ch))
+                {
+                    // Preserve lone UTF-16 surrogates via WTF-8 3-byte sequence without U+FFFD replacement
+                    int code = ch;
+                    rawVoxels.Add(Utf8EscapeVec);
+                    rawVoxels.Add(ByteToColorKey[3]);
+                    rawVoxels.Add(ByteToColorKey[0xE0 | (code >> 12)]);
+                    rawVoxels.Add(ByteToColorKey[0x80 | ((code >> 6) & 0x3F)]);
+                    rawVoxels.Add(ByteToColorKey[0x80 | (code & 0x3F)]);
+                }
+                else
+                {
+                    byte[] utf8Bytes = StrictUtf8.GetBytes(new[] { ch });
+                    rawVoxels.Add(Utf8EscapeVec);
+                    rawVoxels.Add(ByteToColorKey[utf8Bytes.Length]);
+                    for (int b = 0; b < utf8Bytes.Length; b++)
+                    {
+                        rawVoxels.Add(ByteToColorKey[utf8Bytes[b]]);
+                    }
+                }
+
                 dataPos1++;
             }
 
+            Vector3Int[] cArray = rawVoxels.ToArray();
             Shift(cArray);
 
             if (!isString)
@@ -155,12 +221,6 @@ namespace Evernorth.ColourCodes
                 array[n] = value;
             }
             return new string(array);
-        }
-
-        Vector3Int ColorLookup(char c)
-        {
-            CharToColorKey.TryGetValue(c, out Vector3Int colV);
-            return colV;
         }
 
         public byte[] Seed(IEntropySource entropy)

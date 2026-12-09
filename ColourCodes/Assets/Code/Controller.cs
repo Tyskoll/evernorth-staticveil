@@ -106,9 +106,24 @@ namespace Evernorth.ColourCodes
 
             decrypt = new Decrypt(ioServer, colorToCharKey, encrypt.charactersS);
             decrypt.iSeed = encrypt.iSeed;
+            decrypt.Utf8EscapeVec = encrypt.Utf8EscapeVec;
+            decrypt.ColorToByteKey = BuildColorToByteMap(encrypt.ByteToColorKey);
 
             // Defer TMP_Text assignment to Update() so InitializeCryptoSession is 100% thread-safe
             _seedTextDirty = true;
+        }
+
+        Dictionary<Vector3Int, byte> BuildColorToByteMap(Vector3Int[] byteToColorKey)
+        {
+            Dictionary<Vector3Int, byte> map = new Dictionary<Vector3Int, byte>(256);
+            if (byteToColorKey == null)
+                return map;
+
+            for (int b = 0; b < byteToColorKey.Length; b++)
+            {
+                map[byteToColorKey[b]] = (byte)b;
+            }
+            return map;
         }
 
         Dictionary<Vector3Int, char> SwapKeyPair1()
@@ -189,7 +204,7 @@ namespace Evernorth.ColourCodes
             // var paths = SFB.StandaloneFileBrowser.OpenFilePanel("Select Encrypted PNG", "", "png", false);
             // return paths.Length > 0 ? paths[0] : string.Empty;
             string fallback = Path.Combine(Application.persistentDataPath, "out.png");
-            Debug.LogWarning($"No runtime file dialog linked; reading fallback path: {fallback}");
+            Debug.LogWarning($"No runtime file dialog linked; checking fallback path: {fallback}");
             return fallback;
 #endif
         }
@@ -329,14 +344,31 @@ namespace Evernorth.ColourCodes
         {
             string encryptPass = inputEncryptPassphrase != null ? inputEncryptPassphrase.text : null;
 
-            if (!hasData && !endOfStream)
+            if (!hasData && !endOfStream && (encrypt == null || !encrypt.isEncrypting))
             {
                 string rawInput = textInput.text;
                 bool stringMode = isString;
 
+                // Clear stale textures/state before starting a fresh encryption cycle
+                _uploadedTexture = null;
+                runOnce = false;
+                sentData = false;
+                if (encrypt != null)
+                {
+                    encrypt.isEncrypted = false;
+                    encrypt.isEncrypting = true;
+                }
+                if (decrypt != null)
+                {
+                    decrypt.isDecrypted = false;
+                    decrypt.isDecrypting = false;
+                }
+                if (btn_encrypt != null)
+                    btn_encrypt.interactable = false;
+
                 Thread t1 = new Thread(() =>
                 {
-                    if (encryptPass != _activePassphrase)
+                    if (string.IsNullOrEmpty(encryptPass) || encryptPass != _activePassphrase || encrypt == null)
                     {
                         InitializeCryptoSession(encryptPass);
                     }
@@ -347,6 +379,9 @@ namespace Evernorth.ColourCodes
                 t1.IsBackground = true;
                 t1.Start();
 
+                if (encryptProgressBar != null)
+                    StopCoroutine(encryptProgressBar);
+
                 encryptProgressBar = EncryptProgressBar();
                 StartCoroutine(encryptProgressBar);
             }
@@ -354,8 +389,12 @@ namespace Evernorth.ColourCodes
 
         public void SendData()
         {
+            if (encrypt == null || !encrypt.isEncrypted)
+                return;
+
             ioServer.iSeed = encrypt.iSeed;
-            textOutput.text = encrypt.eStringData;
+            if (textOutput != null && !string.IsNullOrEmpty(encrypt.eStringData))
+                textOutput.text = encrypt.eStringData;
 
             if (!isString && !hasData && !endOfStream)
             {
@@ -366,8 +405,11 @@ namespace Evernorth.ColourCodes
                     sentData = true;
 
                     Texture2D newTexture = texture.CreateTexture();
-                    imagePixelCode.material.SetTexture("_BaseMap", newTexture);
-                    imagePixelCode.color = Color.white;
+                    if (imagePixelCode != null)
+                    {
+                        imagePixelCode.material.SetTexture("_BaseMap", newTexture);
+                        imagePixelCode.color = Color.white;
+                    }
                 }
                 else
                 {
@@ -412,12 +454,16 @@ namespace Evernorth.ColourCodes
             }
             else
             {
-                sStream = ioServer.sDataStream;
+                sStream = !string.IsNullOrEmpty(ioServer.sDataStream)
+                    ? ioServer.sDataStream
+                    : (textOutput != null ? textOutput.text : string.Empty);
             }
 
             Thread t2 = new Thread(() =>
             {
-                if (decryptPass != _activePassphrase)
+                // Only rebuild keys if a non-empty passphrase was entered and differs from the active session;
+                // if left empty, preserve the active session keys (supports ephemeral HardwareEntropySource round-trips).
+                if (!string.IsNullOrEmpty(decryptPass) && decryptPass != _activePassphrase)
                 {
                     _activePassphrase = decryptPass;
                     decrypt.InitializeWithPassphrase(decryptPass);

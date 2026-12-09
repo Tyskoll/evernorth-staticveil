@@ -11,6 +11,8 @@ namespace Evernorth.ColourCodes
 
         public Dictionary<Vector3Int, char> ColorToCharKey;
         public Dictionary<char, Vector3Int> CharToColorKey;
+        public Vector3Int Utf8EscapeVec;
+        public Dictionary<Vector3Int, byte> ColorToByteKey;
         public string characters = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz1234567890!@#$£%^&*()-_=+[{]}|\\;:'\",./<>?`~ \n\r\t";
         public string charactersE = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz1234567890™!%^&*<>?¤†×÷‡±¶§«»©®æÆÇ;()ÊËÉÈìÍÌÎÏ.œŒôöòõøÓÔÕØÒšŠûÙÚÛŸýÝžŽªÞþƒßµðÐ¬¿¡¥£€¢¹²³½¼¾¦üéâäàåçêëèïîùÿÖÜáíóúñÑАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюяᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ";
         public string charactersS;
@@ -35,6 +37,8 @@ namespace Evernorth.ColourCodes
         public string outString;
         public Vector3Int[] cArray;
 
+        private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
         public Decrypt(IOServer ioServer, Dictionary<Vector3Int, char> colorToCharKey, string charactersS)
         {
             this.ioServer = ioServer;
@@ -44,7 +48,7 @@ namespace Evernorth.ColourCodes
 
         /// <summary>
         /// Standalone passphrase constructor: derives iSeed, the inverse 3D ColorToCharKey lattice,
-        /// and the shuffled glyph table directly without requiring an Encrypt instance.
+        /// the UTF-8 escape voxels, and the shuffled glyph table directly without requiring an Encrypt instance.
         /// </summary>
         public Decrypt(IOServer ioServer, string passphrase)
         {
@@ -53,8 +57,8 @@ namespace Evernorth.ColourCodes
         }
 
         /// <summary>
-        /// Rebuilds iSeed, ColorToCharKey, and charactersS deterministically from a passphrase
-        /// (or hardware entropy when passphrase is null or empty).
+        /// Rebuilds iSeed, ColorToCharKey, Utf8EscapeVec, ColorToByteKey, and charactersS
+        /// deterministically from a passphrase (or hardware entropy when passphrase is null or empty).
         /// </summary>
         public void InitializeWithPassphrase(string passphrase)
         {
@@ -65,17 +69,13 @@ namespace Evernorth.ColourCodes
                 iSeed = new byte[4096];
                 entropy.FillBytes(iSeed);
 
-                HashSet<Vector3Int> occupied = new HashSet<Vector3Int>(characters.Length);
+                HashSet<Vector3Int> occupied = new HashSet<Vector3Int>(characters.Length + 257);
                 ColorToCharKey = new Dictionary<Vector3Int, char>(characters.Length);
                 CharToColorKey = new Dictionary<char, Vector3Int>(characters.Length);
 
-                foreach (char ch in characters)
+                Vector3Int AllocUniqueVoxel()
                 {
-                    if (CharToColorKey.ContainsKey(ch))
-                        continue;
-
-                    bool assigned = false;
-                    while (!assigned)
+                    while (true)
                     {
                         int x = entropy.NextInt(256);
                         int y = entropy.NextInt(256);
@@ -83,12 +83,18 @@ namespace Evernorth.ColourCodes
                         Vector3Int cPos = new Vector3Int(x, y, z);
 
                         if (occupied.Add(cPos))
-                        {
-                            ColorToCharKey.Add(cPos, ch);
-                            CharToColorKey.Add(ch, cPos);
-                            assigned = true;
-                        }
+                            return cPos;
                     }
+                }
+
+                foreach (char ch in characters)
+                {
+                    if (CharToColorKey.ContainsKey(ch))
+                        continue;
+
+                    Vector3Int cPos = AllocUniqueVoxel();
+                    ColorToCharKey.Add(cPos, ch);
+                    CharToColorKey.Add(ch, cPos);
                 }
 
                 char[] array = charactersE.ToCharArray();
@@ -102,6 +108,15 @@ namespace Evernorth.ColourCodes
                     array[n] = value;
                 }
                 charactersS = new string(array);
+
+                // Rebuild exact matching UTF-8 escape sentinel + 256 byte voxels
+                Utf8EscapeVec = AllocUniqueVoxel();
+                ColorToByteKey = new Dictionary<Vector3Int, byte>(256);
+                for (int b = 0; b < 256; b++)
+                {
+                    Vector3Int bytePos = AllocUniqueVoxel();
+                    ColorToByteKey.Add(bytePos, (byte)b);
+                }
             }
         }
 
@@ -121,15 +136,32 @@ namespace Evernorth.ColourCodes
             isDecrypted = false;
             dataPos1 = 0;
             dataPos2 = 0;
+            outputText = string.Empty;
 
             if (isString)
             {
-                dataLengthTotal = eStringData.Length + (eStringData.Length / 3);
+                if (string.IsNullOrEmpty(eStringData))
+                {
+                    dataLengthTotal = 0;
+                    isDecrypting = false;
+                    isDecrypted = true;
+                    return;
+                }
+
                 sColArray = StringToVector(eStringData);
+                dataLengthTotal = sColArray.Length * 2;
                 ColorToString(sColArray);
             }
-            else if (!isString)
+            else
             {
+                if (colArray == null || colArray.Length == 0)
+                {
+                    dataLengthTotal = 0;
+                    isDecrypting = false;
+                    isDecrypted = true;
+                    return;
+                }
+
                 dataLengthTotal = colArray.Length;
                 ColorToString(colArray);
             }
@@ -165,6 +197,50 @@ namespace Evernorth.ColourCodes
             return colV;
         }
 
+        private bool TryDecodeUtf8Escape(Vector3Int[] voxels, int startIndex, out string decodedText, out int nextIndex)
+        {
+            decodedText = null;
+            nextIndex = startIndex;
+
+            if (ColorToByteKey == null || startIndex + 2 >= voxels.Length)
+                return false;
+
+            if (!ColorToByteKey.TryGetValue(voxels[startIndex + 1], out byte byteCount) || byteCount < 1 || byteCount > 4)
+                return false;
+
+            if (startIndex + 1 + byteCount >= voxels.Length)
+                return false;
+
+            byte[] bytes = new byte[byteCount];
+            for (int b = 0; b < byteCount; b++)
+            {
+                if (!ColorToByteKey.TryGetValue(voxels[startIndex + 2 + b], out byte byteVal))
+                    return false;
+
+                bytes[b] = byteVal;
+            }
+
+            // Reconstruct WTF-8 encoded lone UTF-16 surrogates (0xED 0xA0..0xBF 0x80..0xBF)
+            if (byteCount == 3 && bytes[0] == 0xED && (bytes[1] & 0xE0) == 0xA0 && (bytes[2] & 0xC0) == 0x80)
+            {
+                char surrogate = (char)(((bytes[0] & 0x0F) << 12) | ((bytes[1] & 0x3F) << 6) | (bytes[2] & 0x3F));
+                decodedText = surrogate.ToString();
+                nextIndex = startIndex + 1 + byteCount;
+                return true;
+            }
+
+            try
+            {
+                decodedText = StrictUtf8.GetString(bytes);
+                nextIndex = startIndex + 1 + byteCount;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public void ColorToString(Vector3Int[] cArray)
         {
             Vector3Int[] newCArray = Shift(cArray);
@@ -174,17 +250,22 @@ namespace Evernorth.ColourCodes
 
             for (int i = 0; i < newCArray.Length; i++)
             {
-                char ch = CharLookup(newCArray[i]);
-                sb.Append(ch);
-                dataPos2 += 1;
-
-                if (dataPos2 >= newCArray.Length)
+                if (newCArray[i] == Utf8EscapeVec && TryDecodeUtf8Escape(newCArray, i, out string escapedText, out int nextIdx))
                 {
-                    isDecrypting = false;
-                    isDecrypted = true;
+                    sb.Append(escapedText);
+                    dataPos2 += (nextIdx - i) + 1;
+                    i = nextIdx;
+                }
+                else
+                {
+                    char ch = CharLookup(newCArray[i]);
+                    sb.Append(ch);
+                    dataPos2 += 1;
                 }
             }
 
+            isDecrypting = false;
+            isDecrypted = true;
             outputText = sb.ToString();
         }
 
@@ -242,7 +323,11 @@ namespace Evernorth.ColourCodes
         public Vector3Int[] StringToVector(string s)
         {
             isDecrypting = true;
-            Vector3Int[] tempV3 = new Vector3Int[s.Length / 3];
+            string trimmed = s != null ? s.Trim() : string.Empty;
+            if (trimmed.Length == 0 || trimmed.Length % 3 != 0)
+                throw new FormatException("256-Glyph ciphertext length must be a non-zero multiple of 3.");
+
+            Vector3Int[] tempV3 = new Vector3Int[trimmed.Length / 3];
 
             Dictionary<char, int> charIndexMap = new Dictionary<char, int>(charactersS.Length);
             for (int cIdx = 0; cIdx < charactersS.Length; cIdx++)
@@ -252,11 +337,14 @@ namespace Evernorth.ColourCodes
             }
 
             int vPos = 0;
-            for (int i = 0; i < s.Length; i += 3)
+            for (int i = 0; i < trimmed.Length; i += 3)
             {
-                int i1 = charIndexMap[s[i]];
-                int i2 = charIndexMap[s[i + 1]];
-                int i3 = charIndexMap[s[i + 2]];
+                if (!charIndexMap.TryGetValue(trimmed[i], out int i1) ||
+                    !charIndexMap.TryGetValue(trimmed[i + 1], out int i2) ||
+                    !charIndexMap.TryGetValue(trimmed[i + 2], out int i3))
+                {
+                    throw new FormatException($"Unrecognized glyph encountered at position {i}.");
+                }
 
                 tempV3[vPos] = new Vector3Int(i1, i2, i3);
                 vPos++;
