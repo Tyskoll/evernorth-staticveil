@@ -6,6 +6,8 @@ Copyright 2023–2026 Evernorth Software & Entertainment. All Rights Reserved.
 
 `SV-RGB-CBC` transforms raw plaintext into high-entropy RGB pixel values, optical color streams, and shuffled multi-script ciphertexts using a randomized 3D `Vector3Int` coordinate lattice, a 4,096-byte cryptographic keystream, and block-chained XOR diffusion.
 
+> **Live Web Demo:** Try the browser workstation at **[evernorth.net/StaticVeil.html](https://evernorth.net/StaticVeil.html)** (runs 100% locally in the browser with zero backend).
+
 ### Built to Withstand Brute-Force, AI, and Quantum Attacks
 
 - **Uncrackable Without the Session Keys or Passphrase:** Every session generates a brand-new randomized 3D coordinate space across 16,777,216 possible RGB voxels (`256^3`), a fresh 4,096-byte cryptographic keystream (`2^32,768` bits of state), and a freshly shuffled 256-glyph multi-alphabet table (`256!` permutations). Without the passphrase or active runtime key state, there is no static pattern, header, or mathematical shortcut to reverse-engineer the payload.
