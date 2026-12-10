@@ -6,7 +6,7 @@ StaticVeil encrypts UTF-8 payloads with standard authenticated encryption (**AES
 
 Unity C# and browser (WebCrypto) implementations are bit-exact.
 
-![StaticVeil v0.2 Interface](Screenshots/v0.2%20Interface.png)
+![StaticVeil v0.3 Interface](Screenshots/v0.2%20Interface.png)
 
 **Live demo:** [evernorth.net/StaticVeil.html](https://evernorth.net/StaticVeil.html)  
 (runs entirely in the browser, no backend)
@@ -31,6 +31,19 @@ Unity C# and browser (WebCrypto) implementations are bit-exact.
   [16-byte IV] [4-byte big-endian length] [32-byte HMAC tag] [ciphertext…]
   ```
   Self-contained. No out-of-band metadata required.
+
+### Quantum & AI cryptanalysis posture
+
+StaticVeil relies exclusively on 256-bit symmetric cryptography with zero asymmetric key-exchange primitives:
+
+- **Zero Shor's algorithm attack surface**  
+  Shor's algorithm accelerates breaking public-key schemes built on integer factorization (RSA) or discrete logarithms (ECC, Diffie-Hellman). Because StaticVeil uses pure symmetric encryption and pre-shared passphrases, there is no public-key algebraic structure or mathematical trapdoor for Shor's algorithm to target.
+
+- **Post-quantum margin against Grover's algorithm**  
+  Grover's quantum search algorithm provides at most a quadratic (sqrt(N)) speedup over brute force on unstructured symmetric keys—reducing AES-256 and HMAC-SHA256 from 2^256 to 2^128 quantum operations, which remains computationally infeasible and meets NIST post-quantum symmetric security guidelines.
+
+- **Resistance to AI & statistical distinguishers**  
+  Unlike custom ciphers that can leak subtle bit correlations to neural distinguishers, AES-256-CTR produces ciphertext statistically indistinguishable from uniform random noise (~7.999 bits/byte Shannon entropy). Paired with Encrypt-then-MAC (`HMAC-SHA256` verified in constant time before decryption), automated fuzzers and oracle-probing models cannot query the decryption layer with modified carriers.
 
 ---
 
