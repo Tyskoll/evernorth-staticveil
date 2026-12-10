@@ -1,47 +1,46 @@
-# StaticVeil: RGB-CBC
+# StaticVeil: RGB Carrier (SV-AEAD)
 
 Copyright 2023–2026 Evernorth Software & Entertainment. All Rights Reserved.
 
-**Next-generation multi-dimensional color encryption built in Unity C#.**
+**Authenticated visual and optical data-carrier workstation built in Unity C# and WebCrypto HTML5.**
 
-`SV-RGB-CBC` transforms raw plaintext into high-entropy RGB pixel values, optical color streams, and shuffled multi-script ciphertexts using a randomized 3D `Vector3Int` coordinate lattice, a 4,096-byte cryptographic keystream, and block-chained XOR diffusion.
+`StaticVeil` encrypts UTF-8 payloads using standard authenticated symmetric encryption (**AES-256-CTR + HMAC-SHA256**) and packs the resulting ciphertext into lossless `RGBA32` pixel matrices, sequential RGB optical streams, and deterministic 256-glyph text carriers with 100% bit-exact parity between Unity and the browser.
 
 ![StaticVeil v0.2 Interface](Screenshots/v0.2%20Interface.png)
 
-> **Live Web Demo:** Try the browser workstation at **[evernorth.net/StaticVeil.html](https://evernorth.net/StaticVeil.html)** (runs 100% locally in the browser with zero backend).
+> **Live Web Demo:** Try the browser workstation at **[evernorth.net/StaticVeil.html](https://evernorth.net/StaticVeil.html)** (runs 100% locally in the browser using native WebCrypto with zero backend).
 
-### Built to Withstand Brute-Force, AI, and Quantum Attacks
+### Standard Authenticated Encryption & Visual Transport
 
-- **Uncrackable Without the Session Keys or Passphrase:** Every session generates a brand-new randomized 3D coordinate space across 16,777,216 possible RGB voxels (`256^3`), a fresh 4,096-byte cryptographic keystream (`2^32,768` bits of state), and a freshly shuffled 256-glyph multi-alphabet table (`256!` permutations). Without the passphrase or active runtime key state, there is no static pattern, header, or mathematical shortcut to reverse-engineer the payload.
-- **Immune to AI Pattern-Recognition:** Large language models and neural cryptanalysis rely on statistical frequency, structural repetition, and predictable language patterns. Full `0–255` modulo shifting combined with Cipher Block Chaining flattens character frequency completely—encrypting 100 KB of repeated characters produces uniform RGB static indistinguishable from white noise.
-- **Post-Quantum Resistant by Design:** Quantum computers running Shor's algorithm threaten asymmetric encryption (RSA, ECC) by exploiting prime-factorization and elliptic-curve structure. Because `SV-RGB-CBC` operates on pure symmetric spatial substitution, modulo arithmetic, and XOR diffusion, there is zero algebraic structure for quantum factoring algorithms to exploit.
+- **Proven Symmetric Confidentiality (`AES-256-CTR` + `PBKDF2-SHA256`):** Each encryption generates a fresh 16-byte CSPRNG `IV` and derives 64 bytes (512 bits) of key material from the user passphrase over **310,000 iterations** (per OWASP recommendations), splitting them into an independent 32-byte encryption key (`encKey`) and 32-byte authentication key (`macKey`). Like any modern symmetric construction, `AES-256-CTR` flattens statistical byte frequency—encrypting 100 KB of repeated characters produces uniform RGB static (~7.99 bits/byte Shannon entropy) with no algebraic structure vulnerable to Shor's algorithm.
+- **Tamper & Wrong-Key Rejection (`HMAC-SHA256` Encrypt-then-MAC):** A 32-byte `HMAC-SHA256` authentication tag is computed over `IV || CipherLenBE || CipherBytes` and verified in constant time **before** decryption. Any modified pixel, lossy recompression, truncated carrier, or incorrect passphrase immediately fails verification (`AUTH TAG MISMATCH`) instead of producing corrupted plaintext.
+- **Self-Contained 52-Byte AEAD Wire Frame:** Every PNG and 256-glyph carrier embeds `[16B IV] + [4B Big-Endian uint32 Length] + [32B HMAC-SHA256 Tag]` ahead of the ciphertext, enabling seamless cross-platform decryption between Unity C# and `StaticVeil.html` with zero out-of-band metadata.
 
 ---
 
-## Cryptographic Architecture
+## Cryptographic & Carrier Architecture
 
-- **Dual-Mode CSPRNG & Passphrase Key Derivation (`DeterministicEntropy.cs`):** Supports both ephemeral session keys via `System.Security.Cryptography.RandomNumberGenerator` and cross-machine deterministic keys derived from a user passphrase via **PBKDF2-SHA256** (`50,000` iterations) expanded through an **AES-256 CTR** stream—reproducing the exact 3D coordinate lattice, 4,096-byte keystream (`iSeed`), and Fisher-Yates shuffled 256-character extended alphabet (`charactersE` -> `charactersS`) across Latin, Cyrillic, and Elder Futhark glyphs.
-- **Collision-Free 3D Spatial Substitution:** Maps characters into a `256 x 256 x 256` `Vector3Int` coordinate space (`CharToColorKey` / `ColorToCharKey`) across the full `0..255` byte range with a `HashSet<Vector3Int>` collision check so no target character is skipped.
-- **Full-Byte Polyalphabetic Shift (`% 256`):** Steps through a 4,096-byte `iSeed` keystream using a 4-byte stride (`+x`, `-y`, `+z` with a reserved alpha-channel slot) wrapped in modulo-256 arithmetic (`+ 256` offset on subtraction to prevent negative modulo values in C#).
-- **Cipher Block Chaining (XOR Diffusion):** Seeds a `Vector3Int` initialization vector (`IV`) from `iSeed[0..2]` and XORs each shifted coordinate with the preceding ciphertext block (`prev`), eliminating repeating plaintext patterns and causing single-character changes to cascade across downstream pixels.
+- **Key Derivation & Keystream Preview (`Encrypt.cs`):** Supports both ephemeral session keys via `System.Security.Cryptography.RandomNumberGenerator` and deterministic cross-platform keys derived via **PBKDF2-HMAC-SHA256** (`310,000` iterations) expanded through **AES-256-CTR** (including a 4,096-byte `iSeed` diagnostic stream preview).
+- **Authenticated Encrypt-then-MAC Pipeline (`Encrypt.cs` & `Decrypt.cs`):** Encrypts raw UTF-8 bytes directly in `AES-256-CTR` mode and authenticates the wire header and ciphertext with `HMAC-SHA256` using constant-time tag comparison (`ConstantTimeEquals`).
+- **3-Bytes-Per-Pixel Matrix Packing (`Texture.cs`):** Packs `3 bytes` (`R, G, B`) into every active pixel on a square `Texture2D` using `TextureFormat.RGBA32`, `mipChain: false`, and `FilterMode.Point` in top-to-bottom, left-to-right scanline order (matching HTML5 `<canvas>` `ImageData` 1:1). Active payload pixels use `Alpha = 255` and unused square-grid padding pixels use `Alpha = 0`, while exact byte boundaries are preserved by the 52-byte wire header.
+- **Deterministic 256-Glyph Bijection (`Encrypt.cs` & `Decrypt.cs`):** Maps each byte (`0x00–0xFF`) 1:1 to a deterministic set of 256 printable Unicode characters (`StringBuilder` encoding + `O(1)` `Dictionary<char, byte>` reverse lookup) for lossless text-only transport at `1 glyph = 1 byte`.
 
 ---
 
 ## Unity Pipeline & Performance
 
-- **Lossless Texture Packing & PNG Round-Trip (`Texture.cs` & `Decrypt.cs`):** Packs `Vector3Int(x, y, z)` entries into `Color32(r, g, b, 255)` pixels on a square `Texture2D` using `TextureFormat.RGBA32`, `linear: true`, `mipChain: false`, and `FilterMode.Point` to prevent gamma curves, compression, or bilinear filtering from altering raw RGB bytes. Unused trailing pixels are marked with `Alpha = 0` so `Decrypt.GetPixel(Texture2D)` terminates cleanly on PNG import.
-- **Optical / Frame Stream (`IOServer.cs`):** Drives UI `Image` (`colorImage`) color states and data streams (`dataStream`, `sDataStream`) for frame-based visual transmission and `GetPixel` / optical capture workflows.
-- **Zero-Allocation String Encoding & Decoding:** Uses `StringBuilder` in `Encrypt.VectorToString()` and an `O(1)` `Dictionary<char, int>` lookup table in `Decrypt.StringToVector()` to process multi-hundred-kilobyte texts (such as `alice29.txt`) without repeated `IndexOf` scans or `int.Parse(...ToString("000"))` string allocations.
-- **Threaded Execution & Non-Destructive Decryption (`Controller.cs`):** Runs encryption and decryption on background threads (`Thread`) with progress-bar coroutines, stages uploaded PNGs in the preview prior to passphrase entry, and clones `ioServer.dataStream` before in-place decryption so encrypted buffers remain intact.
+- **Lossless Texture Packing & PNG Round-Trip (`Texture.cs` & `Controller.cs`):** Exports and imports lossless `RGBA32` PNG carriers with nearest-neighbor `FilterMode.Point` sampling, hover pixel coordinate/RGBA inspection (`OnPointerMove`), and Shannon entropy telemetry.
+- **Optical / Frame Stream (`IOServer.cs`):** Broadcasts a sliding 3-byte `(R, G, B)` window across the active ciphertext at configurable frame rates (`1–60 FPS`) for frame-based visual transmission and optical capture workflows.
+- **Coroutine Execution & Large-Payload Handling (`Controller.cs`):** Runs encryption, PNG generation, and authenticated decryption asynchronously via Unity coroutines with progress-bar updates, lazy TMP glyph rendering, and 8,192-character inline preview truncation (holding full multi-hundred-kilobyte payloads such as `alice29.txt` in memory for instant clipboard copy and round-trip verification).
 
 ---
 
 ## Possible Applications
 
-- **High-Bandwidth Air-Gapped Optical Transmission:** Inspired by wavelength-division multiplexing in fiber optics, `IOServer` packs 24 bits (`RGB`) into every color frame—enabling camera-to-screen, Li-Fi, or optical burst communication across completely isolated, offline hardware where RF/Wi-Fi cannot go.
-- **Zero-Trust Game Save & Asset Steganography:** Hiding sensitive save states, multiplayer seeds, anti-cheat state tokens, or Alternate Reality Game (ARG) payloads inside ordinary-looking `RGBA32` textures, normal maps, or procedural noise sprites. Any single-pixel tampering cascades via XOR diffusion and invalidates the payload.
-- **Autonomous Spatial & AR Signaling:** Embedding machine-readable, encrypted telemetry directly into color-coded 3D surfaces, textures, or dynamic light panels inside spatial computing and augmented reality environments for real-time visual `GetPixel` decoding.
-- **Covert Dead-Drops & Visual Storage:** Encoding arbitrary text or binary payloads into lossless PNG images that look like pure sensor static and can be archived, hosted, or transmitted anywhere standard image files are accepted.
+- **Air-Gapped Optical Transmission Experiments:** Inspired by wavelength-division multiplexing in fiber optics, `IOServer` packs 24 bits (`RGB`) into every color frame—enabling camera-to-screen, Li-Fi, or optical burst communication across isolated, offline hardware.
+- **Game Save & ARG Payload Packaging:** Embedding authenticated save states, multiplayer seeds, or Alternate Reality Game (ARG) payloads inside `RGBA32` textures or procedural noise sprites where any pixel alteration is immediately detected by the `HMAC-SHA256` tag.
+- **Spatial & AR Visual Signaling:** Embedding machine-readable, authenticated telemetry into color-coded 3D surfaces or dynamic light panels inside spatial computing and augmented reality environments.
+- **Lossless Visual Archiving & Dead-Drops:** Encoding arbitrary UTF-8 payloads into standard lossless PNG images that can be archived, hosted, or transmitted anywhere lossless image files are supported.
 
 ---
 
@@ -61,7 +60,7 @@ https://user-images.githubusercontent.com/44075186/223022140-5c6b93af-fbb0-44fe-
 
 #2 shows writing data to pixels in a texture ready for reading and decrypting via GetPixel.
 
-https://user-images.githubusercontent.com/44075186/223022397-5f4bb944-841a-47b7-8c0d-e91d444b2fd3.mp4
+https://user-images.githubusercontent.com/44075186/223022397-5f4bb944-841a-4723-ba0f-e91d444b2fd3.mp4
 
 #1 (oldest build) shows the second layer of encryption in effect. Plaintext->Vector3Int Array->Char Array
 
