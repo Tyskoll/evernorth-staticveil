@@ -16,7 +16,7 @@ Unity C# and browser (WebCrypto) implementations are bit-exact.
 ## Cryptography
 
 - **Key derivation**  
-  PBKDF2-HMAC-SHA256, 310 000 iterations (OWASP recommendation).  
+  PBKDF2-HMAC-SHA256, 310 000 iterations.  
   Produces 64 bytes of key material: 32-byte encryption key + 32-byte MAC key.
 
 - **Encryption**  
@@ -62,8 +62,8 @@ All three carriers are interchangeable and round-trip cleanly between Unity and 
 ## Features
 
 - Lossless PNG import/export with pixel inspection and Shannon entropy readout
-- Asynchronous encryption / decryption with progress feedback
-- Large payload support (hundreds of kilobytes)
+- Asynchronous encryption / decryption with progress feedback and optional pre-compression
+- Large payload support — the 32-bit wire header supports up to ~4 GiB, while multi-megabyte payloads run smoothly in-memory with a 1,000-character DOM preview cap to prevent browser UI stalls (practical size is bounded by available device RAM and HTML5 Canvas texture limits)
 - Zero backend — everything runs client-side
 
 ---
@@ -74,6 +74,7 @@ All three carriers are interchangeable and round-trip cleanly between Unity and 
 - Authenticated game-save or ARG payload packaging inside textures
 - Visual dead-drops (PNG that looks like noise but carries authenticated data)
 - Spatial / AR colour signalling
+- Other
 
 ---
 
