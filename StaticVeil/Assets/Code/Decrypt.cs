@@ -10,13 +10,14 @@ namespace Evernorth.StaticVeil.Core
         public string Plaintext;
         public byte[] PlaintextBytes;
         public byte[] ExtractedIv;
+        public byte[] ExtractedMacTag;
         public byte[] ExtractedCipherBytes;
         public string Diagnostic;
     }
 
     public static class Decrypt
     {
-        public static DecryptResult DecryptFromCipherBytes(byte[] cipherBytes, byte[] iv, byte[] iSeed, string passphrase)
+        public static DecryptResult DecryptAuthenticated(byte[] cipherBytes, byte[] iv, byte[] macTag, string passphrase)
         {
             if (cipherBytes == null || cipherBytes.Length == 0)
             {
@@ -40,43 +41,47 @@ namespace Evernorth.StaticVeil.Core
                 };
             }
 
-            byte[] activeISeed;
-            if (!string.IsNullOrEmpty(passphrase))
+            if (macTag == null || macTag.Length < Encrypt.MacLength)
             {
-                activeISeed = Encrypt.DeriveISeed(passphrase, iv);
-            }
-            else
-            {
-                if (iSeed == null || iSeed.Length < Encrypt.ISeedLength)
+                return new DecryptResult
                 {
-                    return new DecryptResult
-                    {
-                        Success = false,
-                        Plaintext = string.Empty,
-                        PlaintextBytes = Array.Empty<byte>(),
-                        Diagnostic = "MISSING iSEED"
-                    };
-                }
-                activeISeed = iSeed;
+                    Success = false,
+                    Plaintext = string.Empty,
+                    PlaintextBytes = Array.Empty<byte>(),
+                    Diagnostic = "MISSING AUTH TAG"
+                };
             }
 
-            byte[] plainBytes = new byte[cipherBytes.Length];
-            byte[] prev = new byte[Encrypt.IvLength];
-            Buffer.BlockCopy(iv, 0, prev, 0, Encrypt.IvLength);
-
-            for (int i = 0; i < cipherBytes.Length; i++)
+            if (string.IsNullOrEmpty(passphrase))
             {
-                int seedIdx = i % Encrypt.ISeedLength;
-                int coordX = activeISeed[seedIdx];
-                int coordY = activeISeed[(seedIdx + 1) % Encrypt.ISeedLength];
-                int coordZ = activeISeed[(seedIdx + 2) % Encrypt.ISeedLength];
-                byte latticeMix = (byte)(((coordX * 31) ^ (coordY * 17) ^ (coordZ * 13) ^ coordX) & 0xFF);
-
-                byte currentCipher = cipherBytes[i];
-                plainBytes[i] = (byte)(currentCipher ^ prev[i % Encrypt.IvLength] ^ latticeMix);
-                prev[i % Encrypt.IvLength] = currentCipher;
+                return new DecryptResult
+                {
+                    Success = false,
+                    Plaintext = string.Empty,
+                    PlaintextBytes = Array.Empty<byte>(),
+                    Diagnostic = "PASSPHRASE REQUIRED"
+                };
             }
 
+            Encrypt.DeriveKeysAndPreview(passphrase, iv, out byte[] encKey, out byte[] macKey, out _);
+
+            // Verify HMAC-SHA256 tag BEFORE decrypting (Encrypt-then-MAC)
+            byte[] expectedMac = Encrypt.ComputeAuthTag(macKey, iv, cipherBytes);
+            if (!Encrypt.ConstantTimeEquals(macTag, expectedMac))
+            {
+                return new DecryptResult
+                {
+                    Success = false,
+                    Plaintext = string.Empty,
+                    PlaintextBytes = Array.Empty<byte>(),
+                    ExtractedIv = iv,
+                    ExtractedMacTag = macTag,
+                    ExtractedCipherBytes = cipherBytes,
+                    Diagnostic = "AUTH TAG MISMATCH (TAMPERED OR WRONG KEY)"
+                };
+            }
+
+            byte[] plainBytes = Encrypt.Aes256CtrTransform(encKey, iv, cipherBytes);
             string plaintext = Encoding.UTF8.GetString(plainBytes);
 
             return new DecryptResult
@@ -85,12 +90,13 @@ namespace Evernorth.StaticVeil.Core
                 Plaintext = plaintext,
                 PlaintextBytes = plainBytes,
                 ExtractedIv = iv,
+                ExtractedMacTag = macTag,
                 ExtractedCipherBytes = cipherBytes,
-                Diagnostic = "DECRYPTED"
+                Diagnostic = "VERIFIED & DECRYPTED"
             };
         }
 
-        public static DecryptResult DecryptFromGlyphText(string glyphText, byte[] fallbackIv, byte[] iSeed, string passphrase)
+        public static DecryptResult DecryptFromGlyphText(string glyphText, string passphrase)
         {
             if (string.IsNullOrEmpty(glyphText))
             {
@@ -124,12 +130,18 @@ namespace Evernorth.StaticVeil.Core
             }
 
             byte[] allBytes = bytes.ToArray();
-            if (Encrypt.TryUnpackWireFrame(allBytes, out byte[] framedIv, out byte[] framedCipher, out _))
+            if (!Encrypt.TryUnpackWireFrame(allBytes, out byte[] iv, out byte[] macTag, out byte[] cipherBytes, out string err))
             {
-                return DecryptFromCipherBytes(framedCipher, framedIv, iSeed, passphrase);
+                return new DecryptResult
+                {
+                    Success = false,
+                    Plaintext = string.Empty,
+                    PlaintextBytes = Array.Empty<byte>(),
+                    Diagnostic = err
+                };
             }
 
-            return DecryptFromCipherBytes(allBytes, fallbackIv, iSeed, passphrase);
+            return DecryptAuthenticated(cipherBytes, iv, macTag, passphrase);
         }
     }
 }

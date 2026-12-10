@@ -32,6 +32,7 @@ namespace Evernorth.StaticVeil
 
         private byte[] _lastCipherBytes = Array.Empty<byte>();
         private byte[] _lastIv = Array.Empty<byte>();
+        private byte[] _lastMacTag = Array.Empty<byte>();
         private byte[] _lastISeed = Array.Empty<byte>();
         private string _fullSourcePayload = string.Empty;
         private string _fullDecryptedPayload = string.Empty;
@@ -240,8 +241,8 @@ namespace Evernorth.StaticVeil
         {
             bool hasKey = !string.IsNullOrEmpty(_ui.PassphraseInput.text);
             _ui.EntropyModeBadge.text = hasKey
-                ? "PBKDF2-SHA256 + AES-256 CTR"
-                : "EPHEMERAL HARDWARE CSPRNG";
+                ? "AES-256-CTR + HMAC-SHA256"
+                : "EPHEMERAL CSPRNG (NON-DECRYPTABLE)";
             _ui.EntropyModeBadge.color = hasKey
                 ? new Color32(0x38, 0xBD, 0xF8, 0xFF)
                 : new Color32(0xF5, 0x9E, 0x0B, 0xFF);
@@ -421,6 +422,7 @@ namespace Evernorth.StaticVeil
                 var enc = Encrypt.EncryptPayload(source, _ui.PassphraseInput.text);
                 _lastCipherBytes = enc.CipherBytes;
                 _lastIv = enc.IV;
+                _lastMacTag = enc.MacTag;
                 _lastISeed = enc.ISeed;
                 _cachedGlyphCiphertext = enc.GlyphCiphertext ?? string.Empty;
                 _glyphFieldDirty = true;
@@ -494,22 +496,23 @@ namespace Evernorth.StaticVeil
                 var sw = Stopwatch.StartNew();
                 DecryptResult result;
 
-                if (_activeCarrierIndex == 1)
+                string activeGlyphs = _ui.GlyphTextField != null && !_ui.GlyphTextField.readOnly
+                    ? _ui.GlyphTextField.text
+                    : _cachedGlyphCiphertext;
+
+                if (_activeCarrierIndex == 1 && !string.IsNullOrWhiteSpace(activeGlyphs))
                 {
-                    SetProgress(0.25f, "1/3 READING GLYPHS...");
+                    SetProgress(0.25f, "1/3 DECODING GLYPHS...");
                     yield return null;
 
-                    string activeGlyphs = (!_ui.GlyphTextField.readOnly && !string.IsNullOrEmpty(_ui.GlyphTextField.text))
-                        ? _ui.GlyphTextField.text
-                        : _cachedGlyphCiphertext;
-
-                    SetProgress(0.60f, "2/3 DECRYPTING...");
+                    SetProgress(0.60f, "2/3 VERIFYING MAC & DECRYPTING...");
                     yield return null;
 
-                    result = Decrypt.DecryptFromGlyphText(activeGlyphs, _lastIv, _lastISeed, _ui.PassphraseInput.text);
+                    result = Decrypt.DecryptFromGlyphText(activeGlyphs, _ui.PassphraseInput.text);
                     if (result.ExtractedIv != null && result.ExtractedIv.Length >= Encrypt.IvLength)
                     {
                         _lastIv = result.ExtractedIv;
+                        _lastMacTag = result.ExtractedMacTag;
                         _lastCipherBytes = result.ExtractedCipherBytes;
                         UpdateSeedReadout();
                     }
@@ -521,25 +524,36 @@ namespace Evernorth.StaticVeil
 
                     byte[] sourceCipher = _lastCipherBytes;
                     byte[] sourceIv = _lastIv;
+                    byte[] sourceMac = _lastMacTag;
 
                     if ((sourceCipher == null || sourceCipher.Length == 0) && _carrierTexture != null)
                     {
                         var decoded = VeilTexture.DecodeCarrierTexture(_carrierTexture);
                         sourceCipher = decoded.ExtractedCipherBytes;
-                        if (decoded.ExtractedIv != null && decoded.ExtractedIv.Length >= Encrypt.IvLength)
-                        {
-                            sourceIv = decoded.ExtractedIv;
-                        }
+                        sourceIv = decoded.ExtractedIv;
+                        sourceMac = decoded.ExtractedMacTag;
                     }
 
-                    SetProgress(0.60f, "2/3 DECRYPTING...");
+                    SetProgress(0.60f, "2/3 VERIFYING MAC & DECRYPTING...");
                     yield return null;
 
-                    result = Decrypt.DecryptFromCipherBytes(sourceCipher, sourceIv, _lastISeed, _ui.PassphraseInput.text);
+                    result = Decrypt.DecryptAuthenticated(sourceCipher, sourceIv, sourceMac, _ui.PassphraseInput.text);
                 }
 
-                SetProgress(0.85f, "3/3 VERIFYING...");
+                SetProgress(0.85f, "3/3 FINALIZING...");
                 yield return null;
+
+                if (!result.Success)
+                {
+                    SetDecryptedPayload(string.Empty);
+                    _ui.OutputStatsText.text = $"AUTH FAILED | {result.Diagnostic}";
+                    _ui.IntegrityBadgeText.text = "AUTH TAG MISMATCH";
+                    _ui.IntegrityBadgeText.color = new Color32(0xF4, 0x3F, 0x5E, 0xFF);
+                    sw.Stop();
+                    _ui.LatencyText.text = $"LATENCY: {sw.Elapsed.TotalMilliseconds:F1} ms";
+                    SetProgress(0f, result.Diagnostic);
+                    yield break;
+                }
 
                 SetDecryptedPayload(result.Plaintext);
                 RunComparison();
@@ -641,6 +655,7 @@ namespace Evernorth.StaticVeil
                 {
                     _lastIv = decoded.ExtractedIv;
                 }
+                _lastMacTag = decoded.ExtractedMacTag;
                 _lastCipherBytes = decoded.ExtractedCipherBytes;
                 _lastEncryptedSourceText = string.Empty;
                 _streamDirty = true;

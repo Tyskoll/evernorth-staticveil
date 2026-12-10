@@ -12,16 +12,12 @@ namespace Evernorth.StaticVeil.Core
         public int UniqueVoxels;
         public double ShannonEntropy;
         public byte[] ExtractedIv;
+        public byte[] ExtractedMacTag;
         public byte[] ExtractedCipherBytes;
     }
 
     public static class Texture
     {
-        /// <summary>
-        /// Packs the 20-byte wire header (16B IV + 4B uint32 length) and cipher bytes
-        /// into an RGBA32 square texture in top-to-bottom, left-to-right raster order
-        /// so PNG pixels match HTML5 Canvas coordinates 1:1.
-        /// </summary>
         public static CarrierTextureData BuildCarrierTexture(byte[] framedCarrierBytes)
         {
             int byteCount = framedCarrierBytes?.Length ?? 0;
@@ -47,7 +43,6 @@ namespace Evernorth.StaticVeil.Core
                 byte b = (baseIdx + 2) < byteCount ? framedCarrierBytes[baseIdx + 2] : (byte)0;
                 byte a = hasPayload ? (byte)255 : (byte)0;
 
-                // Map top-to-bottom scanline p into Unity's bottom-up Color32[] buffer
                 int row = p / gridSize;
                 int col = p % gridSize;
                 int unityIndex = (gridSize - 1 - row) * gridSize + col;
@@ -68,7 +63,7 @@ namespace Evernorth.StaticVeil.Core
             tex.SetPixels32(pixels);
             tex.Apply(false, false);
 
-            Encrypt.TryUnpackWireFrame(framedCarrierBytes, out byte[] iv, out byte[] cipherBytes, out _);
+            Encrypt.TryUnpackWireFrame(framedCarrierBytes, out byte[] iv, out byte[] macTag, out byte[] cipherBytes, out _);
 
             return new CarrierTextureData
             {
@@ -77,7 +72,8 @@ namespace Evernorth.StaticVeil.Core
                 UniqueVoxels = seenVoxels.Count,
                 ShannonEntropy = ComputeShannonEntropy(freq, totalSamples),
                 ExtractedIv = iv ?? Array.Empty<byte>(),
-                ExtractedCipherBytes = cipherBytes ?? (byte[])(framedCarrierBytes ?? Array.Empty<byte>()).Clone()
+                ExtractedMacTag = macTag ?? Array.Empty<byte>(),
+                ExtractedCipherBytes = cipherBytes ?? Array.Empty<byte>()
             };
         }
 
@@ -117,10 +113,11 @@ namespace Evernorth.StaticVeil.Core
 
         DoneReading:
             byte[] allBytes = rawBytes.ToArray();
-            if (!Encrypt.TryUnpackWireFrame(allBytes, out byte[] iv, out byte[] cipherBytes, out _))
+            if (!Encrypt.TryUnpackWireFrame(allBytes, out byte[] iv, out byte[] macTag, out byte[] cipherBytes, out _))
             {
                 iv = Array.Empty<byte>();
-                cipherBytes = allBytes;
+                macTag = Array.Empty<byte>();
+                cipherBytes = Array.Empty<byte>();
             }
 
             return new CarrierTextureData
@@ -130,6 +127,7 @@ namespace Evernorth.StaticVeil.Core
                 UniqueVoxels = seenVoxels.Count,
                 ShannonEntropy = ComputeShannonEntropy(freq, totalSamples),
                 ExtractedIv = iv,
+                ExtractedMacTag = macTag,
                 ExtractedCipherBytes = cipherBytes
             };
         }
